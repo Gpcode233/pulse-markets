@@ -1,4 +1,4 @@
-import { heatLabel } from "@/lib/covers";
+import { heatLabel } from "@/lib/markets";
 
 export function HeatGauge({ probability }: { probability: number }) {
   return (

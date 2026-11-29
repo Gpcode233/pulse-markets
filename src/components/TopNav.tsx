@@ -1,13 +1,9 @@
 "use client";
 import * as React from "react";
 import Link from "next/link";
-import dynamic from "next/dynamic";
 import { usePathname } from "next/navigation";
-
-const WalletMultiButton = dynamic(
-  async () => (await import("@solana/wallet-adapter-react-ui")).WalletMultiButton,
-  { ssr: false, loading: () => <span className="h-[42px] w-[140px] rounded-full bg-indigo-navy" /> },
-);
+import { WalletButton } from "@/components/wallet/WalletDialogs";
+import { CLUSTER } from "@/lib/chain";
 
 export function Logo() {
   return (
@@ -40,8 +36,10 @@ export function TopNav() {
         )}
         {inApp ? (
           <div className="flex items-center gap-3">
-            <span className="hidden rounded-full bg-indigo-navy/8 px-3 py-1.5 text-sm font-medium sm:block">Demo, no real money</span>
-            <WalletMultiButton />
+            <span className="hidden items-center gap-1.5 rounded-full bg-indigo-navy/8 px-3 py-1.5 text-sm font-medium capitalize sm:inline-flex">
+              <span aria-hidden className="h-2 w-2 rounded-full bg-seafoam-500" />{CLUSTER}
+            </span>
+            <WalletButton />
           </div>
         ) : (
           <Link href="/app" className="press rounded-full bg-indigo-navy px-5 py-2.5 text-[15px] font-semibold text-white hover:bg-[#262b63]">Open app</Link>

@@ -1,84 +1,147 @@
 "use client";
 import * as React from "react";
-import { IconCoins, IconShieldCheck, IconUmbrella } from "@tabler/icons-react";
+import { IconCoins, IconRefresh, IconShieldCheck, IconUmbrella } from "@tabler/icons-react";
+import { useConnection, useWallet } from "@solana/wallet-adapter-react";
 import { TopNav } from "@/components/TopNav";
 import { Earn } from "@/components/app/Earn";
 import { GetCover } from "@/components/app/GetCover";
-import { MyCover, type Holding } from "@/components/app/MyCover";
+import { MyCover } from "@/components/app/MyCover";
+import { useWalletUi } from "@/components/providers/WalletProvider";
+import { Thermal } from "@/components/thermal/Thermal";
+import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useToast } from "@/components/ui/toast";
-import { covers } from "@/lib/covers";
-import { formatUsd } from "@/lib/utils";
+import { CLUSTER, PROGRAM_ID, explorer, send, type Run } from "@/lib/chain";
+import { describe } from "@/lib/markets";
+import type { Side } from "@/lib/pmAmm";
+import { useHoldings, useMarkets, useNow, usePythPrices } from "@/lib/useChain";
 
 const TABS = [
-  ["cover", "Get cover", IconUmbrella],
-  ["mine", "My cover", IconShieldCheck],
+  ["cover", "Markets", IconUmbrella],
+  ["mine", "Positions", IconShieldCheck],
   ["earn", "Earn", IconCoins],
 ] as const;
 
-const TITLES: Record<string, string> = { cover: "What’s on your mind?", mine: "My cover", earn: "Earn" };
+const TITLES: Record<string, string> = { cover: "What do you think happens?", mine: "My positions", earn: "Earn" };
 
 export default function AppPage() {
-  // Prices and end times depend on the clock, so they render after mount only.
-  const [now, setNow] = React.useState<number | null>(null);
+  const now = useNow();
   const [tab, setTab] = React.useState("cover");
-  const [selectedId, setSelectedId] = React.useState(covers[0].id);
-  const [holdings, setHoldings] = React.useState<Holding[]>([]);
+  const [selectedId, setSelectedId] = React.useState<string | null>(null);
+  const [side, setSide] = React.useState<Side>("yes");
+  const { connection } = useConnection();
+  const { publicKey, sendTransaction } = useWallet();
+  const { setOpen } = useWalletUi();
   const { push } = useToast();
+  const markets = useMarkets();
+  const holdings = useHoldings(publicKey);
+  const prices = usePythPrices((markets.data ?? []).filter((m) => m.settlement === "pyth").map((m) => m.oracle));
+  const views = React.useMemo(() => (markets.data ?? []).map((m) => describe(m, prices)), [markets.data, prices]);
+  const selected = views.find((v) => v.m.address.toBase58() === selectedId) ?? views[0];
 
   React.useEffect(() => {
     const q = new URLSearchParams(window.location.search);
-    if (covers.some((c) => c.id === q.get("cover"))) setSelectedId(q.get("cover")!);
+    if (q.get("market")) setSelectedId(q.get("market"));
+    if (q.get("side") === "no") setSide("no");
     if (q.get("tab") === "earn") setTab("earn");
-    setNow(Date.now());
-    const id = setInterval(() => setNow(Date.now()), 30_000);
-    return () => clearInterval(id);
   }, []);
 
-  const setStatus = (id: number, status: Holding["status"]) =>
-    setHoldings((hs) => hs.map((h) => (h.id === id ? { ...h, status } : h)));
+  const run: Run = async (label, build) => {
+    if (!publicKey) {
+      setOpen("connect");
+      return false;
+    }
+    try {
+      const sig = await send(connection, publicKey, sendTransaction, build());
+      push({
+        variant: "success",
+        title: label,
+        description: <a href={explorer(sig)} target="_blank" rel="noreferrer" className="font-semibold underline underline-offset-[0.2em]">View on Solana Explorer</a>,
+      });
+      await Promise.all([markets.refresh(), holdings.refresh()]);
+      return true;
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      push({ variant: "warn", title: "That didn’t go through", description: /reject|cancel/i.test(msg) ? "You cancelled it in your wallet." : msg });
+      await markets.refresh();
+      return false;
+    }
+  };
+
+  const loading = now === null || (markets.data === null && !markets.error);
 
   return (
     <>
       <TopNav />
       <main className="mx-auto min-h-dvh max-w-[1240px] px-5 pb-32 pt-7 sm:pt-10">
         <Tabs value={tab} onValueChange={setTab}>
-          <div className="mb-6 flex sm:mb-8 flex-wrap items-end justify-between gap-5">
+          <div className="mb-6 flex flex-wrap items-end justify-between gap-5 sm:mb-8">
             <h1 className="display-2">{TITLES[tab]}</h1>
             <TabsList className="fixed inset-x-3 bottom-[max(12px,env(safe-area-inset-bottom))] z-30 grid grid-cols-3 rounded-full border border-silver-lining bg-white p-1.5 shadow-[var(--shadow-xl-2)] md:static md:inline-grid md:shadow-none">
               {TABS.map(([id, label, Icon]) => (
-                <TabsTrigger key={id} value={id} className="h-11 gap-2 rounded-full px-3 text-[14px] font-semibold sm:text-[15px] data-[state=active]:bg-indigo-navy data-[state=active]:text-white sm:px-5">
+                <TabsTrigger key={id} value={id} className="h-11 gap-2 rounded-full px-3 text-[14px] font-semibold data-[state=active]:bg-indigo-navy data-[state=active]:text-white sm:px-5 sm:text-[15px]">
                   <Icon size={18} stroke={2.2} />{label}
                 </TabsTrigger>
               ))}
             </TabsList>
           </div>
-          {now === null ? (
-            <div className="panel h-[480px]" aria-busy="true" aria-label="Loading prices" />
+
+          {loading ? (
+            <div className="panel h-[480px] animate-pulse" aria-busy="true" aria-label="Loading markets" />
+          ) : markets.error && !markets.data ? (
+            <div className="panel p-8 text-center">
+              <h2 className="text-[26px] font-semibold">Couldn’t reach Solana {CLUSTER}</h2>
+              <p className="mx-auto mt-2 max-w-[44ch] text-muted-ink">{markets.error}</p>
+              <Button className="mt-5" onClick={markets.refresh}><IconRefresh size={18} />Try again</Button>
+            </div>
+          ) : !selected ? (
+            <div className="panel px-6 pb-12 pt-6 text-center">
+              <Thermal shape="lifebuoy" className="mx-auto aspect-square w-full max-w-[240px]" />
+              <h2 className="text-[28px] font-semibold">No markets open yet</h2>
+              <p className="mx-auto mt-2 max-w-[48ch] text-[17px] text-muted-ink">
+                No markets exist yet for program <span className="tabular break-all">{PROGRAM_ID.toBase58()}</span> on {CLUSTER}. They show up here as soon as one is created.
+              </p>
+            </div>
           ) : (
             <>
               <TabsContent value="cover" className="mt-0">
                 <GetCover
-                  now={now}
-                  selected={covers.find((c) => c.id === selectedId)!}
+                  now={now!}
+                  views={views}
+                  selected={selected}
+                  side={side}
                   onSelect={setSelectedId}
-                  onBuy={(cover, payout, price) => setHoldings((hs) => [{ id: Date.now(), cover, payout, price, status: "active" }, ...hs])}
+                  onSide={setSide}
+                  run={run}
                   onDone={() => setTab("mine")}
                 />
               </TabsContent>
               <TabsContent value="mine" className="mt-0">
                 <MyCover
-                  holdings={holdings}
+                  now={now!}
+                  views={views}
+                  holdings={holdings.data}
+                  connected={!!publicKey}
+                  run={run}
                   onBrowse={() => setTab("cover")}
-                  onSimulate={(id) => { setStatus(id, "ready"); push({ variant: "warn", title: "It happened", description: "Your payout is ready to claim." }); }}
-                  onClaim={(id) => { setStatus(id, "paid"); push({ variant: "success", title: "Payout claimed", description: `${formatUsd(holdings.find((h) => h.id === id)?.payout ?? 0, 0)} in demo funds.` }); }}
                 />
               </TabsContent>
-              <TabsContent value="earn" className="mt-0"><Earn /></TabsContent>
+              <TabsContent value="earn" className="mt-0">
+                <Earn
+                  now={now!}
+                  views={views}
+                  selected={selected}
+                  onSelect={setSelectedId}
+                  run={run}
+                  onPickNo={() => { setSide("no"); setTab("cover"); }}
+                />
+              </TabsContent>
             </>
           )}
         </Tabs>
-        <p className="mt-10 text-sm leading-relaxed text-muted-ink">Demo with example figures. Covers are prediction market event contracts, not insurance policies. You can lose what you pay.</p>
+        <p className="mt-10 text-sm leading-relaxed text-muted-ink">
+          Live on Solana {CLUSTER}. These are prediction market event contracts, not insurance policies. You can lose what you pay.
+        </p>
       </main>
     </>
   );

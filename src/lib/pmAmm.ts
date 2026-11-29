@@ -1,91 +1,197 @@
 /**
- * pm-AMM reference pricer (JS) — matches programs/pulse_markets/src/lib.rs.
- *
- * Idea:
- *   YES/NO are binary tokens worth $1 or $0 at expiry.
- *   Effective liquidity collapses to zero as t -> T:  L(t) = L0 * sqrt(tau)  where tau = max(0, (T-t)/T).
- *   Price of YES is a Gaussian CDF centred at 0.5 with sigma scaled by sqrt(tau),
- *   so informed flow cannot run over the LP near resolution (minimises LVR).
+ * Two-sided pm-AMM, in dollars. Mirrors programs/pulse_markets/src/{math,state,lib}.rs.
+ * Used for quotes and previews; the program is the authority on-chain.
  */
 
-// Abramowitz & Stegun approximation of the normal CDF.
-export function normCdf(x: number): number {
-  const a1 = 0.254829592;
-  const a2 = -0.284496736;
-  const a3 = 1.421413741;
-  const a4 = -1.453152027;
-  const a5 = 1.061405429;
-  const p = 0.3275911;
-  const sign = x < 0 ? -1 : 1;
-  const ax = Math.abs(x) / Math.SQRT2;
-  const t = 1 / (1 + p * ax);
-  const y = 1 - (((((a5 * t + a4) * t) + a3) * t + a2) * t + a1) * t * Math.exp(-ax * ax);
-  return 0.5 * (1 + sign * y);
+export type Side = "yes" | "no";
+export type Status = "active" | "proposed" | "yes" | "no" | "void";
+
+export const Z_MAX = 3.5;
+
+export interface Pool {
+  startTs: number; // ms
+  closeTs: number;
+  expiryTs: number;
+  feeBps: number;
+  openPrice: number;
+  lBase: number;
+  lNow: number;
+  yes: number;
+  no: number;
+  yesIdle: number;
+  noIdle: number;
+  lpShares: number;
+  collateral: number;
+  status: Status;
 }
 
-/**
- * Price YES, given:
- *   p      — current implied probability (0..1) from external belief
- *   tau    — normalised time to expiry in [0,1]
- *   L      — base liquidity, informational (does not affect price here, only slippage)
- * Returns price of YES in USDC ($0..$1).
- */
-export function priceYes(p: number, tau: number, _L: number = 1_000_000): number {
-  const clampedTau = Math.max(1e-4, Math.min(1, tau));
-  // sigma shrinks as tau shrinks -> price slams toward 0 or 1 as expiry nears
-  const sigma = 0.35 * Math.sqrt(clampedTau);
-  const z = (p - 0.5) / sigma;
-  return Math.min(0.999, Math.max(0.001, normCdf(z)));
-}
+const phi = (a: number) => Math.exp((-a * a) / 2) / Math.sqrt(2 * Math.PI);
 
-export function priceNo(p: number, tau: number, L: number = 1_000_000): number {
-  return 1 - priceYes(p, tau, L);
-}
-
-/**
- * Given a user's portfolio size and desired coverage %, return:
- *   coverageUsd   — guaranteed payout if trigger fires
- *   yesPrice      — current $ price per YES share
- *   sharesNeeded  — coverageUsd shares to redeem $1 each
- *   premium       — total USDC the user pays today
- *   premiumPct    — premium / coverageUsd
- */
-export interface Quote {
-  coverageUsd: number;
-  yesPrice: number;
-  sharesNeeded: number;
-  premium: number;
-  premiumPct: number;
-}
-
-export function premiumForCoverage(
-  portfolioUsd: number,
-  coveragePct: number, // 0..1
-  probability: number, // 0..1
-  tau: number,
-  L: number = 1_000_000,
-): Quote {
-  const coverageUsd = portfolioUsd * coveragePct;
-  const yesPrice = priceYes(probability, tau, L);
-  const sharesNeeded = coverageUsd; // each YES pays $1
-  const premium = sharesNeeded * yesPrice;
-  const premiumPct = coverageUsd === 0 ? 0 : premium / coverageUsd;
-  return { coverageUsd, yesPrice, sharesNeeded, premium, premiumPct };
-}
-
-/** APY projection for an LP underwriting the pool. */
-export function projectedApy(poolUsdc: number, weeklyPremiumUsdc: number): number {
-  if (poolUsdc <= 0) return 0;
-  const weekly = weeklyPremiumUsdc / poolUsdc;
-  return Math.min(2, weekly * 52);
-}
-
-/** Decay curve sample for the inline SVG sparkline in ShieldCard. */
-export function decayCurve(samples = 40): { x: number; y: number }[] {
-  const pts: { x: number; y: number }[] = [];
-  for (let i = 0; i < samples; i++) {
-    const tau = 1 - i / (samples - 1);
-    pts.push({ x: i / (samples - 1), y: Math.sqrt(Math.max(0, tau)) });
+export function normCdf(z: number): number {
+  const a = Math.abs(z);
+  if (a > 8) return z < 0 ? 0 : 1;
+  let sum = a;
+  let term = a;
+  for (let k = 3; k < 300 && term > 1e-18; k += 2) {
+    term *= (a * a) / k;
+    sum += term;
   }
-  return pts;
+  const half = phi(a) * sum;
+  return z < 0 ? 0.5 - half : 0.5 + half;
+}
+
+/** Inverse of normCdf, by bisection. */
+export function normInv(p: number): number {
+  let lo = -6;
+  let hi = 6;
+  for (let i = 0; i < 80; i++) {
+    const mid = (lo + hi) / 2;
+    if (normCdf(mid) < p) lo = mid;
+    else hi = mid;
+  }
+  return (lo + hi) / 2;
+}
+
+/** g(z) = z*Phi(z) + phi(z); reserves are L*g(z) of NO and L*g(-z) of YES. */
+export function g(z: number): number {
+  const a = Math.abs(z);
+  const h = Math.max(0, phi(a) - a * normCdf(-a));
+  return z < 0 ? h : a + h;
+}
+
+export function openPool(price: number, deposit: number, startTs: number, closeTs: number, expiryTs: number, feeBps = 100): Pool {
+  const z = normInv(price);
+  const lBase = deposit / g(Math.abs(z));
+  return {
+    startTs, closeTs, expiryTs, feeBps,
+    openPrice: price,
+    lBase, lNow: lBase,
+    yes: lBase * g(-z),
+    no: lBase * g(z),
+    yesIdle: 0, noIdle: 0,
+    lpShares: deposit,
+    collateral: deposit,
+    status: "active",
+  };
+}
+
+/** Shrink trading reserves to match time left. The price does not move. */
+export function accrue(p: Pool, now: number): Pool {
+  const at = Math.min(Math.max(now, p.startTs), p.closeTs);
+  const l = p.lBase * Math.sqrt((p.expiryTs - at) / (p.expiryTs - p.startTs));
+  if (l >= p.lNow) return p;
+  const k = l / p.lNow;
+  return {
+    ...p,
+    lNow: l,
+    yes: p.yes * k,
+    no: p.no * k,
+    yesIdle: p.yesIdle + p.yes * (1 - k),
+    noIdle: p.noIdle + p.no * (1 - k),
+  };
+}
+
+const skew = (p: Pool, side: Side) => (side === "yes" ? p.no - p.yes : p.yes - p.no);
+
+export function price(p: Pool, side: Side): number {
+  return normCdf(skew(p, side) / p.lNow);
+}
+
+export const canTrade = (p: Pool, now: number) => p.status === "active" && now < p.closeTs;
+
+/** Total to pay for `shares`, fee included. Null when the pool is too small. */
+export function quoteBuy(pool: Pool, side: Side, shares: number, now: number): { cost: number; fee: number; total: number } | null {
+  if (!canTrade(pool, now) || !(shares > 0)) return null;
+  const p = accrue(pool, now);
+  const s = skew(p, side);
+  const z1 = (s + shares) / p.lNow;
+  if (Math.abs(z1) > Z_MAX || Math.abs(s / p.lNow) > Z_MAX) return null;
+  const cost = Math.min(shares, p.lNow * (g(z1) - g(s / p.lNow)));
+  const fee = (cost * p.feeBps) / 10_000;
+  return { cost, fee, total: cost + fee };
+}
+
+/** Cash returned for `shares`, after the fee. Null when the pool is too small. */
+export function quoteSell(pool: Pool, side: Side, shares: number, now: number): { gross: number; fee: number; net: number } | null {
+  if (!canTrade(pool, now) || !(shares > 0)) return null;
+  const p = accrue(pool, now);
+  const s = skew(p, side);
+  const z1 = (s - shares) / p.lNow;
+  if (Math.abs(z1) > Z_MAX || Math.abs(s / p.lNow) > Z_MAX) return null;
+  const gross = Math.min(shares, p.lNow * (g(s / p.lNow) - g(z1)));
+  const fee = (gross * p.feeBps) / 10_000;
+  return { gross, fee, net: gross - fee };
+}
+
+/** Add to one side's reserve and the opposite side's reserve. */
+function move(p: Pool, side: Side, own: number, other: number): Pool {
+  return side === "yes"
+    ? { ...p, yes: p.yes + own, no: p.no + other }
+    : { ...p, no: p.no + own, yes: p.yes + other };
+}
+
+export function buy(pool: Pool, side: Side, shares: number, now: number): { pool: Pool; total: number } | null {
+  const q = quoteBuy(pool, side, shares, now);
+  if (!q) return null;
+  const p = move(accrue(pool, now), side, q.cost - shares, q.cost);
+  return {
+    total: q.total,
+    pool: { ...p, yesIdle: p.yesIdle + q.fee, noIdle: p.noIdle + q.fee, collateral: p.collateral + q.total },
+  };
+}
+
+export function sell(pool: Pool, side: Side, shares: number, now: number): { pool: Pool; net: number } | null {
+  const q = quoteSell(pool, side, shares, now);
+  if (!q) return null;
+  const p = move(accrue(pool, now), side, shares - q.gross, -q.gross);
+  return {
+    net: q.net,
+    pool: { ...p, yesIdle: p.yesIdle + q.fee, noIdle: p.noIdle + q.fee, collateral: p.collateral - q.net },
+  };
+}
+
+/** Surplus comes back as `yes` or `no` shares. */
+export function addLiquidity(pool: Pool, amount: number, now: number): { pool: Pool; lp: number; yes: number; no: number } | null {
+  if (!canTrade(pool, now) || !(amount > 0)) return null;
+  const p = accrue(pool, now);
+  const yes = p.yes + p.yesIdle;
+  const no = p.no + p.noIdle;
+  const lp = (amount * p.lpShares) / Math.max(yes, no);
+  const k = lp / p.lpShares;
+  return {
+    lp,
+    yes: amount - yes * k,
+    no: amount - no * k,
+    pool: {
+      ...p,
+      yes: p.yes * (1 + k), no: p.no * (1 + k),
+      yesIdle: p.yesIdle * (1 + k), noIdle: p.noIdle * (1 + k),
+      lBase: p.lBase * (1 + k), lNow: p.lNow * (1 + k),
+      lpShares: p.lpShares + lp,
+      collateral: p.collateral + amount,
+    },
+  };
+}
+
+export function removeLiquidity(pool: Pool, lp: number, now: number): { pool: Pool; yes: number; no: number } | null {
+  if (!(lp > 0) || lp > pool.lpShares) return null;
+  const p = accrue(pool, now);
+  const k = lp / p.lpShares;
+  const r = 1 - k;
+  return {
+    yes: (p.yes + p.yesIdle) * k,
+    no: (p.no + p.noIdle) * k,
+    pool: {
+      ...p,
+      yes: p.yes * r, no: p.no * r, yesIdle: p.yesIdle * r, noIdle: p.noIdle * r,
+      lBase: p.lBase * r, lNow: p.lNow * r, lpShares: p.lpShares - lp,
+    },
+  };
+}
+
+export function payout(p: Pool, yes: number, no: number): number {
+  if (p.status === "yes") return yes;
+  if (p.status === "no") return no;
+  if (p.status === "void") return yes * p.openPrice + no * (1 - p.openPrice);
+  return 0;
 }

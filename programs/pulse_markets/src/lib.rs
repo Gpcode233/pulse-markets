@@ -1,531 +1,572 @@
-//! Pulse Markets — parametric micro-insurance on Solana.
+//! Pulse Markets: two-sided, fully collateralised event markets.
 //!
-//! pm-AMM for binary payoffs. Each Shield has:
-//!   * a USDC vault that fully collateralises every YES+NO pair
-//!   * an AmmState with base liquidity L0 and expiry T
-//!   * a Pyth-style price_update account used by resolve_shield
-//!
-//! Effective liquidity scales as sqrt(tau) where tau = max(0, (T - now) / T).
-//! The YES price is a Gaussian CDF centred at 0.5 with sigma = 0.35 * sqrt(tau),
-//! quoted in basis points (0..10_000).
+//! Every dollar in the vault backs one YES and one NO share. Exactly one of them
+//! pays $1 at settlement, so the losing side funds the winning side and the vault
+//! always holds enough. A pm-AMM quotes both sides; LPs fund it and earn the fees.
 
 use anchor_lang::prelude::*;
-use anchor_spl::token::{self, Mint, MintTo, Token, TokenAccount, Transfer};
+use anchor_spl::token::{self, Mint, Token, TokenAccount, TransferChecked};
 
-declare_id!("PuLSe1111111111111111111111111111111111111");
+pub mod math;
+pub mod pyth;
+pub mod state;
+
+use state::*;
+
+declare_id!("9hKk7uXz9aww2Nqvsfx4zKgaKvXwNBYi8Z3tDLKq98wW");
+
+const MIN_OPENING_DEPOSIT: u64 = 10_000_000; // $10
+const MAX_LIQUIDITY: u64 = 1_000_000_000_000_000; // $1B
+const MIN_LP_SHARES: u64 = 1_000_000;
+const MAX_FEE_BPS: u16 = 500;
+const MAX_TERM: i64 = 365 * 86_400;
+const MIN_CLOSE_GAP: i64 = 60;
+const MIN_DISPUTE: i64 = 3_600;
+const MAX_DISPUTE: i64 = 7 * 86_400;
+const PYTH_MAX_DELAY: i64 = 3_600;
+const VOID_AFTER: i64 = 7 * 86_400;
+
+#[derive(AnchorSerialize, AnchorDeserialize, Clone)]
+pub struct CreateArgs {
+    pub source: Settlement,
+    pub oracle: [u8; 32],
+    pub comparator: Comparator,
+    pub threshold: i64,
+    pub threshold_expo: i32,
+    pub close_ts: i64,
+    pub expiry_ts: i64,
+    pub dispute_secs: i64,
+    pub fee_bps: u16,
+    /// Normal quantile of the opening YES price, scaled by 2^48.
+    pub open_z: i64,
+    pub deposit: u64,
+}
 
 #[program]
 pub mod pulse_markets {
     use super::*;
 
-    /// Create a new parametric shield market.
-    pub fn initialize_shield(
-        ctx: Context<InitializeShield>,
-        shield_id: [u8; 16],
-        trigger_threshold: i64,
-        expiry_ts: i64,
-        base_liquidity: u64,
-        initial_probability_bps: u16, // 0..10_000
-    ) -> Result<()> {
-        require!(expiry_ts > Clock::get()?.unix_timestamp, PulseError::ExpiryInPast);
-        require!(initial_probability_bps <= 10_000, PulseError::InvalidProbability);
-
-        let shield = &mut ctx.accounts.shield;
-        shield.authority = ctx.accounts.authority.key();
-        shield.shield_id = shield_id;
-        shield.usdc_mint = ctx.accounts.usdc_mint.key();
-        shield.vault = ctx.accounts.vault.key();
-        shield.yes_mint = ctx.accounts.yes_mint.key();
-        shield.no_mint = ctx.accounts.no_mint.key();
-        shield.price_feed = ctx.accounts.price_feed.key();
-        shield.trigger_threshold = trigger_threshold;
-        shield.start_ts = Clock::get()?.unix_timestamp;
-        shield.expiry_ts = expiry_ts;
-        shield.base_liquidity = base_liquidity;
-        shield.probability_bps = initial_probability_bps;
-        shield.total_yes = 0;
-        shield.total_no = 0;
-        shield.vault_usdc = 0;
-        shield.status = ShieldStatus::Active as u8;
-        shield.bump = ctx.bumps.shield;
-        shield.vault_bump = ctx.bumps.vault;
-        Ok(())
-    }
-
-    /// LPs deposit USDC and mint matched YES+NO pairs into the pool.
-    pub fn underwrite_pool(ctx: Context<UnderwritePool>, usdc_amount: u64) -> Result<()> {
-        let shield = &mut ctx.accounts.shield;
-        require!(shield.status == ShieldStatus::Active as u8, PulseError::ShieldNotActive);
-        require!(usdc_amount > 0, PulseError::ZeroAmount);
-
-        // transfer USDC from LP -> vault
-        let cpi = CpiContext::new(
-            ctx.accounts.token_program.to_account_info(),
-            Transfer {
-                from: ctx.accounts.lp_usdc.to_account_info(),
-                to: ctx.accounts.vault.to_account_info(),
-                authority: ctx.accounts.lp.to_account_info(),
-            },
-        );
-        token::transfer(cpi, usdc_amount)?;
-
-        shield.vault_usdc = shield.vault_usdc.saturating_add(usdc_amount);
-        shield.total_yes = shield.total_yes.saturating_add(usdc_amount);
-        shield.total_no = shield.total_no.saturating_add(usdc_amount);
-
-        // mint YES and NO to the LP
-        let shield_key = shield.key();
-        let seeds: &[&[u8]] = &[b"shield-auth", shield_key.as_ref(), &[shield.bump]];
-        let signer = &[&seeds[..]];
-
-        token::mint_to(
-            CpiContext::new_with_signer(
-                ctx.accounts.token_program.to_account_info(),
-                MintTo {
-                    mint: ctx.accounts.yes_mint.to_account_info(),
-                    to: ctx.accounts.lp_yes.to_account_info(),
-                    authority: ctx.accounts.shield.to_account_info(),
-                },
-                signer,
-            ),
-            usdc_amount,
-        )?;
-        token::mint_to(
-            CpiContext::new_with_signer(
-                ctx.accounts.token_program.to_account_info(),
-                MintTo {
-                    mint: ctx.accounts.no_mint.to_account_info(),
-                    to: ctx.accounts.lp_no.to_account_info(),
-                    authority: ctx.accounts.shield.to_account_info(),
-                },
-                signer,
-            ),
-            usdc_amount,
-        )?;
-        Ok(())
-    }
-
-    /// Buy YES shares (protection) from the pm-AMM at the current price.
-    pub fn buy_protection(ctx: Context<BuyProtection>, yes_shares: u64) -> Result<()> {
-        let shield = &mut ctx.accounts.shield;
-        require!(shield.status == ShieldStatus::Active as u8, PulseError::ShieldNotActive);
-        require!(yes_shares > 0, PulseError::ZeroAmount);
-
+    /// Open a market and seed its pool. Surplus shares go to the creator.
+    pub fn create_market(ctx: Context<CreateMarket>, market_id: [u8; 16], args: CreateArgs) -> Result<()> {
         let now = Clock::get()?.unix_timestamp;
-        let price_bps = price_yes_bps(shield.probability_bps, shield.start_ts, shield.expiry_ts, now);
-        // premium = yes_shares * price / 10_000
-        let premium = (yes_shares as u128)
-            .checked_mul(price_bps as u128).unwrap()
-            .checked_div(10_000).unwrap() as u64;
-        require!(premium > 0, PulseError::ZeroAmount);
+        require!(args.expiry_ts > now && args.expiry_ts - now <= MAX_TERM, PulseError::BadSchedule);
+        require!(args.close_ts > now && args.expiry_ts - args.close_ts >= MIN_CLOSE_GAP, PulseError::BadSchedule);
+        require!(args.fee_bps <= MAX_FEE_BPS, PulseError::FeeTooHigh);
+        require!((-12..=0).contains(&args.threshold_expo), PulseError::BadExponent);
+        require!(args.deposit >= MIN_OPENING_DEPOSIT, PulseError::DepositTooSmall);
+        require!(args.deposit <= MAX_LIQUIDITY, PulseError::TooMuchLiquidity);
+        if args.source == Settlement::Reporter {
+            require!((MIN_DISPUTE..=MAX_DISPUTE).contains(&args.dispute_secs), PulseError::BadSchedule);
+            // A dispute only means something if someone else can raise it.
+            require!(args.oracle != ctx.accounts.creator.key().to_bytes(), PulseError::ReporterIsCreator);
+        }
 
-        // USDC in from buyer
-        token::transfer(
+        let (l, yes, no) = math::open_pool(args.open_z, args.deposit).ok_or(PulseError::BadOpeningPrice)?;
+        require!(l <= MAX_LIQUIDITY, PulseError::TooMuchLiquidity);
+
+        ctx.accounts.market.set_inner(Market {
+            creator: ctx.accounts.creator.key(),
+            market_id,
+            usdc_mint: ctx.accounts.usdc_mint.key(),
+            source: args.source,
+            oracle: args.oracle,
+            comparator: args.comparator,
+            threshold: args.threshold,
+            threshold_expo: args.threshold_expo,
+            start_ts: now,
+            close_ts: args.close_ts,
+            expiry_ts: args.expiry_ts,
+            dispute_secs: args.dispute_secs,
+            fee_bps: args.fee_bps,
+            open_price_ppm: math::price_yes_ppm(args.open_z as i128).ok_or(PulseError::BadOpeningPrice)?,
+            l_base: l,
+            l_now: l,
+            yes_reserve: yes,
+            no_reserve: no,
+            yes_idle: 0,
+            no_idle: 0,
+            lp_shares: args.deposit,
+            collateral: args.deposit,
+            status: Status::Active,
+            reading: 0,
+            reading_expo: 0,
+            proposed_at: 0,
+            bump: ctx.bumps.market,
+            vault_bump: ctx.bumps.vault,
+        });
+        ctx.accounts.position.set_inner(Position {
+            owner: ctx.accounts.creator.key(),
+            market: ctx.accounts.market.key(),
+            yes: args.deposit - yes,
+            no: args.deposit - no,
+            lp: args.deposit,
+            bump: ctx.bumps.position,
+        });
+
+        token::transfer_checked(
             CpiContext::new(
-                ctx.accounts.token_program.to_account_info(),
-                Transfer {
-                    from: ctx.accounts.buyer_usdc.to_account_info(),
+                ctx.accounts.token_program.key(),
+                TransferChecked {
+                    from: ctx.accounts.creator_usdc.to_account_info(),
+                    mint: ctx.accounts.usdc_mint.to_account_info(),
                     to: ctx.accounts.vault.to_account_info(),
-                    authority: ctx.accounts.buyer.to_account_info(),
+                    authority: ctx.accounts.creator.to_account_info(),
                 },
             ),
-            premium,
-        )?;
-
-        // mint YES to the buyer (shield PDA signs as mint authority)
-        let shield_key = shield.key();
-        let seeds: &[&[u8]] = &[b"shield-auth", shield_key.as_ref(), &[shield.bump]];
-        let signer = &[&seeds[..]];
-        token::mint_to(
-            CpiContext::new_with_signer(
-                ctx.accounts.token_program.to_account_info(),
-                MintTo {
-                    mint: ctx.accounts.yes_mint.to_account_info(),
-                    to: ctx.accounts.buyer_yes.to_account_info(),
-                    authority: ctx.accounts.shield.to_account_info(),
-                },
-                signer,
-            ),
-            yes_shares,
-        )?;
-
-        shield.vault_usdc = shield.vault_usdc.saturating_add(premium);
-        shield.total_yes = shield.total_yes.saturating_add(yes_shares);
-        emit!(ProtectionBought { buyer: ctx.accounts.buyer.key(), yes_shares, premium, price_bps });
-        Ok(())
+            args.deposit,
+            ctx.accounts.usdc_mint.decimals,
+        )
     }
 
-    /// Resolve the shield using the Pyth price feed account.
-    pub fn resolve_shield(ctx: Context<ResolveShield>, observed_price: i64) -> Result<()> {
-        let shield = &mut ctx.accounts.shield;
-        require!(shield.status == ShieldStatus::Active as u8, PulseError::ShieldNotActive);
+    /// Buy `shares` of either side for at most `max_cost`, fee included.
+    pub fn buy(ctx: Context<Trade>, side: Side, shares: u64, max_cost: u64) -> Result<()> {
         let now = Clock::get()?.unix_timestamp;
-        require!(now >= shield.expiry_ts, PulseError::NotYetExpired);
-        // In production we'd parse PriceUpdateV2 from the pyth_solana_receiver_sdk and check staleness.
-        require_keys_eq!(ctx.accounts.price_feed.key(), shield.price_feed, PulseError::WrongFeed);
-
-        shield.resolved_price = observed_price;
-        shield.status = if observed_price <= shield.trigger_threshold {
-            ShieldStatus::Triggered as u8
-        } else {
-            ShieldStatus::Expired as u8
-        };
-        emit!(ShieldResolved { shield: shield.key(), triggered: shield.status == ShieldStatus::Triggered as u8, observed_price });
-        Ok(())
-    }
-
-    /// Redeem YES ($1 each) if triggered, or NO ($1 each) if expired without trigger.
-    pub fn claim_payout(ctx: Context<ClaimPayout>, shares: u64) -> Result<()> {
-        let shield = &mut ctx.accounts.shield;
         require!(shares > 0, PulseError::ZeroAmount);
-        let status = shield.status;
-        require!(
-            status == ShieldStatus::Triggered as u8 || status == ShieldStatus::Expired as u8,
-            PulseError::ShieldNotResolved
-        );
+        ctx.accounts.open_position(ctx.bumps.position);
+        let m = &mut ctx.accounts.market;
+        m.require_trading(now)?;
+        m.accrue(now)?;
 
-        // Burn the appropriate token.
-        let (burn_mint, burn_from) = if status == ShieldStatus::Triggered as u8 {
-            (ctx.accounts.yes_mint.to_account_info(), ctx.accounts.claimer_yes.to_account_info())
-        } else {
-            (ctx.accounts.no_mint.to_account_info(), ctx.accounts.claimer_no.to_account_info())
-        };
+        let cost = math::buy_cost(m.skew(side), shares, m.l_now).ok_or(PulseError::PriceOutOfRange)?;
+        let fee = m.fee_on(cost)?;
+        let total = cost.checked_add(fee).ok_or(PulseError::Math)?;
+        require!(total <= max_cost, PulseError::Slippage);
 
-        token::burn(
-            CpiContext::new(
-                ctx.accounts.token_program.to_account_info(),
-                token::Burn {
-                    mint: burn_mint,
-                    from: burn_from,
-                    authority: ctx.accounts.claimer.to_account_info(),
-                },
-            ),
+        // Mint `total` pairs, keep them all in the pool, hand over `shares`.
+        let (own, other) = m.reserves_mut(side);
+        *own = (*own + cost).checked_sub(shares).ok_or(PulseError::PriceOutOfRange)?;
+        *other += cost;
+        m.yes_idle += fee;
+        m.no_idle += fee;
+        m.collateral += total;
+        *ctx.accounts.position.shares_mut(side) += shares;
+
+        emit!(Traded {
+            market: ctx.accounts.market.key(),
+            owner: ctx.accounts.owner.key(),
+            side,
+            buy: true,
             shares,
-        )?;
+            usdc: total,
+            fee,
+        });
+        ctx.accounts.pull(total)
+    }
 
-        // pay out USDC 1:1
-        let shield_key = shield.key();
-        let seeds: &[&[u8]] = &[b"shield-auth", shield_key.as_ref(), &[shield.bump]];
-        let signer = &[&seeds[..]];
-        token::transfer(
-            CpiContext::new_with_signer(
-                ctx.accounts.token_program.to_account_info(),
-                Transfer {
-                    from: ctx.accounts.vault.to_account_info(),
-                    to: ctx.accounts.claimer_usdc.to_account_info(),
-                    authority: ctx.accounts.shield.to_account_info(),
-                },
-                signer,
-            ),
+    /// Sell `shares` of either side for at least `min_proceeds`, after the fee.
+    pub fn sell(ctx: Context<Trade>, side: Side, shares: u64, min_proceeds: u64) -> Result<()> {
+        let now = Clock::get()?.unix_timestamp;
+        require!(shares > 0, PulseError::ZeroAmount);
+        ctx.accounts.open_position(ctx.bumps.position);
+        let held = ctx.accounts.position.shares_mut(side);
+        *held = held.checked_sub(shares).ok_or(PulseError::NotEnoughShares)?;
+
+        let m = &mut ctx.accounts.market;
+        m.require_trading(now)?;
+        m.accrue(now)?;
+
+        let gross = math::sell_proceeds(m.skew(side), shares, m.l_now).ok_or(PulseError::PriceOutOfRange)?;
+        let fee = m.fee_on(gross)?;
+        let net = gross - fee;
+        require!(net > 0, PulseError::ZeroAmount);
+        require!(net >= min_proceeds, PulseError::Slippage);
+
+        // Take the shares, then burn `net` pairs to free the USDC.
+        let (own, other) = m.reserves_mut(side);
+        *own = (*own + shares).checked_sub(gross).ok_or(PulseError::PriceOutOfRange)?;
+        *other = other.checked_sub(gross).ok_or(PulseError::PriceOutOfRange)?;
+        m.yes_idle += fee;
+        m.no_idle += fee;
+        m.collateral -= net;
+
+        emit!(Traded {
+            market: ctx.accounts.market.key(),
+            owner: ctx.accounts.owner.key(),
+            side,
+            buy: false,
             shares,
-        )?;
+            usdc: net,
+            fee,
+        });
+        ctx.accounts.push(net)
+    }
 
-        shield.vault_usdc = shield.vault_usdc.saturating_sub(shares);
-        emit!(PayoutClaimed { claimer: ctx.accounts.claimer.key(), shares, triggered: status == ShieldStatus::Triggered as u8 });
+    /// Turn USDC into equal YES and NO.
+    pub fn split(ctx: Context<Trade>, amount: u64) -> Result<()> {
+        require!(amount > 0, PulseError::ZeroAmount);
+        ctx.accounts.market.require_trading(Clock::get()?.unix_timestamp)?;
+        ctx.accounts.open_position(ctx.bumps.position);
+        ctx.accounts.market.collateral += amount;
+        ctx.accounts.position.yes += amount;
+        ctx.accounts.position.no += amount;
+        ctx.accounts.pull(amount)
+    }
+
+    /// Turn equal YES and NO back into USDC, any time before settlement.
+    pub fn merge(ctx: Context<Trade>, amount: u64) -> Result<()> {
+        require!(amount > 0, PulseError::ZeroAmount);
+        require!(!ctx.accounts.market.is_settled(), PulseError::NotActive);
+        let p = &mut ctx.accounts.position;
+        p.yes = p.yes.checked_sub(amount).ok_or(PulseError::NotEnoughShares)?;
+        p.no = p.no.checked_sub(amount).ok_or(PulseError::NotEnoughShares)?;
+        ctx.accounts.market.collateral -= amount;
+        ctx.accounts.push(amount)
+    }
+
+    /// Fund the pool in proportion to what it holds. Surplus shares go to the LP.
+    pub fn add_liquidity(ctx: Context<Trade>, amount: u64, min_lp: u64) -> Result<()> {
+        let now = Clock::get()?.unix_timestamp;
+        require!(amount > 0, PulseError::ZeroAmount);
+        ctx.accounts.open_position(ctx.bumps.position);
+        let m = &mut ctx.accounts.market;
+        m.require_trading(now)?;
+        m.accrue(now)?;
+
+        let (yes, no, supply) = (m.yes_reserve + m.yes_idle, m.no_reserve + m.no_idle, m.lp_shares);
+        let lp = math::mul_div(amount, supply, yes.max(no)).ok_or(PulseError::Math)?;
+        require!(lp > 0, PulseError::ZeroAmount);
+        require!(lp >= min_lp, PulseError::Slippage);
+
+        let part = |v: u64| math::mul_div(v, lp, supply).ok_or(PulseError::Math);
+        let yes_in = math::mul_div_ceil(yes, lp, supply).ok_or(PulseError::Math)?.min(amount);
+        let no_in = math::mul_div_ceil(no, lp, supply).ok_or(PulseError::Math)?.min(amount);
+        let (yes_live, no_live) = (part(m.yes_reserve)?, part(m.no_reserve)?);
+        let (base_up, now_up) = (part(m.l_base)?, part(m.l_now)?);
+        m.yes_reserve += yes_live;
+        m.no_reserve += no_live;
+        m.yes_idle += yes_in - yes_live;
+        m.no_idle += no_in - no_live;
+        m.l_base += base_up;
+        m.l_now += now_up;
+        require!(m.l_base <= MAX_LIQUIDITY, PulseError::TooMuchLiquidity);
+        m.lp_shares += lp;
+        m.collateral += amount;
+
+        let p = &mut ctx.accounts.position;
+        p.lp += lp;
+        p.yes += amount - yes_in;
+        p.no += amount - no_in;
+        emit!(LiquidityChanged { market: ctx.accounts.market.key(), owner: ctx.accounts.owner.key(), added: true, lp });
+        ctx.accounts.pull(amount)
+    }
+
+    /// Take a share of the pool out as YES and NO. Merge or redeem to get USDC.
+    pub fn remove_liquidity(ctx: Context<Trade>, lp: u64, min_yes: u64, min_no: u64) -> Result<()> {
+        let now = Clock::get()?.unix_timestamp;
+        require!(lp > 0, PulseError::ZeroAmount);
+        let p = &mut ctx.accounts.position;
+        p.lp = p.lp.checked_sub(lp).ok_or(PulseError::NotEnoughShares)?;
+
+        let m = &mut ctx.accounts.market;
+        m.accrue(now)?;
+        let supply = m.lp_shares;
+        let left = supply - lp;
+        // Never leave a trading pool empty.
+        require!(m.require_trading(now).is_err() || left >= MIN_LP_SHARES, PulseError::PoolWouldBeEmpty);
+
+        let part = |v: u64| math::mul_div(v, lp, supply).ok_or(PulseError::Math);
+        let (yr, nr) = (part(m.yes_reserve)?, part(m.no_reserve)?);
+        let (yi, ni) = (part(m.yes_idle)?, part(m.no_idle)?);
+        require!(yr + yi >= min_yes && nr + ni >= min_no, PulseError::Slippage);
+        m.yes_reserve -= yr;
+        m.no_reserve -= nr;
+        m.yes_idle -= yi;
+        m.no_idle -= ni;
+        m.l_base = math::mul_div(m.l_base, left, supply).ok_or(PulseError::Math)?;
+        m.l_now = math::mul_div(m.l_now, left, supply).ok_or(PulseError::Math)?;
+        m.lp_shares = left;
+
+        p.yes += yr + yi;
+        p.no += nr + ni;
+        emit!(LiquidityChanged { market: ctx.accounts.market.key(), owner: ctx.accounts.owner.key(), added: false, lp });
         Ok(())
     }
-}
 
-// ----------------------------------------------------------------------------
-// pm-AMM pricing (integer math, bps units)
-// ----------------------------------------------------------------------------
-
-/// Price of YES in basis points of a dollar (0..10_000).
-///
-///   tau   = max(0, (expiry - now) / (expiry - start))
-///   sigma = 0.35 * sqrt(tau)
-///   z     = (p - 0.5) / sigma
-///   price = Phi(z)
-///
-/// Uses a rational approximation of the normal CDF. All math is done in i128
-/// scaled by 1e6 then compressed back to bps.
-pub fn price_yes_bps(prob_bps: u16, start_ts: i64, expiry_ts: i64, now_ts: i64) -> u16 {
-    if now_ts >= expiry_ts {
-        return if prob_bps >= 5_000 { 10_000 } else { 0 };
-    }
-    let span = (expiry_ts - start_ts).max(1) as i128;
-    let left = (expiry_ts - now_ts).max(0) as i128;
-    // tau in micros (1e6 == 1.0)
-    let tau_u = (left * 1_000_000) / span;
-    let sqrt_tau_u = isqrt(tau_u * 1_000_000); // sqrt scaled to 1e6
-    // sigma = 0.35 * sqrt(tau)
-    let sigma_u = (35 * sqrt_tau_u) / 100;
-    if sigma_u == 0 {
-        return if prob_bps >= 5_000 { 10_000 } else { 0 };
-    }
-    // (p - 0.5) in 1e6 scale
-    let delta_u = (prob_bps as i128 - 5_000) * 100; // 1 bp == 100 in micros
-    let z_u = (delta_u * 1_000_000) / sigma_u;
-    let cdf_u = norm_cdf_micros(z_u); // 0..1_000_000
-    // bps
-    (cdf_u / 100).clamp(0, 10_000) as u16
-}
-
-/// Integer sqrt for i128 (Newton).
-fn isqrt(n: i128) -> i128 {
-    if n <= 0 { return 0; }
-    let mut x = n;
-    let mut y = (x + 1) / 2;
-    while y < x {
-        x = y;
-        y = (x + n / x) / 2;
-    }
-    x
-}
-
-/// Abramowitz & Stegun normal CDF, returning 0..1_000_000.
-/// Accepts z scaled by 1e6.
-fn norm_cdf_micros(z_u: i128) -> i128 {
-    let sign = if z_u < 0 { -1i128 } else { 1 };
-    let az = z_u.unsigned_abs() as i128; // |z| * 1e6
-    // |z|/sqrt(2)
-    let x = (az * 707_107) / 1_000_000_000; // /sqrt(2) ~ *0.707107 -> result in 1e6
-    // clamp extremes to avoid huge exp
-    if x > 6_000_000 {
-        return if sign > 0 { 1_000_000 } else { 0 };
+    /// Settle from the Pyth update that straddles expiry. Anyone can call.
+    pub fn settle_with_pyth(ctx: Context<SettleWithPyth>) -> Result<()> {
+        let m = &mut ctx.accounts.market;
+        require!(m.source == Settlement::Pyth, PulseError::WrongSource);
+        require!(m.status == Status::Active, PulseError::NotActive);
+        require!(Clock::get()?.unix_timestamp >= m.expiry_ts, PulseError::NotYetExpired);
+        let r = pyth::read_at(&ctx.accounts.price_update, &m.oracle, m.expiry_ts, PYTH_MAX_DELAY)?;
+        m.settle(r.price, r.exponent)?;
+        emit!(Settled { market: m.key(), status: m.status, reading: m.reading, reading_expo: m.reading_expo });
+        Ok(())
     }
 
-    // coefficients (1e9 scale)
-    let a1: i128 =  254_829_592;
-    let a2: i128 = -284_496_736;
-    let a3: i128 = 1_421_413_741;
-    let a4: i128 = -1_453_152_027;
-    let a5: i128 = 1_061_405_429;
-    let p_:  i128 =  327_591_100;
-
-    // t = 1 / (1 + p*x). x is in 1e6, p_ is in 1e9, so p_*x is 1e15; divide by 1e6 to land in 1e9.
-    let one_plus_px = 1_000_000_000i128 + (p_ * x) / 1_000_000;
-    // t = 1 / (1 + p*x) in 1e9
-    let t = 1_000_000_000i128 * 1_000_000_000 / one_plus_px; // 1e18/1e9 = 1e9
-
-    // poly = (((a5*t + a4)*t + a3)*t + a2)*t + a1,  each *t drops 1e9, result 1e9
-    let step = |acc: i128, coef: i128| -> i128 { (acc * t) / 1_000_000_000 + coef };
-    let mut acc = a5;
-    acc = step(acc, a4);
-    acc = step(acc, a3);
-    acc = step(acc, a2);
-    acc = step(acc, a1);
-    // poly * t -> 1e9
-    let poly = (acc * t) / 1_000_000_000;
-
-    // exp(-x^2) with x in 1e6 -> x^2 in 1e12, then e^(-x^2)
-    let xsq = (x * x) / 1_000_000; // in 1e6
-    let exp_neg = exp_neg_micros(xsq); // 0..1_000_000
-
-    // y = 1 - poly * exp(-x^2) ; poly in 1e9, exp in 1e6 -> product /1e9 = 1e6
-    let y = 1_000_000i128 - (poly * exp_neg) / 1_000_000_000;
-    // cdf = 0.5*(1 + sign * y) in 1e6
-    let v = 500_000i128 + sign * y / 2;
-    v.clamp(0, 1_000_000)
-}
-
-/// exp(-x) for x >= 0, x in 1e6 scale, returns 0..1_000_000.
-/// Uses series for small x and halving for large x.
-fn exp_neg_micros(x_u: i128) -> i128 {
-    if x_u <= 0 { return 1_000_000; }
-    if x_u > 20_000_000 { return 0; }
-    // split: exp(-x) = (exp(-x/16))^16 — pull x into a safe range
-    let n = 16i128;
-    let xr = x_u / n;
-    // series: 1 - xr + xr^2/2 - xr^3/6 + xr^4/24 - xr^5/120
-    let x1 = xr;
-    let x2 = (x1 * xr) / 1_000_000;
-    let x3 = (x2 * xr) / 1_000_000;
-    let x4 = (x3 * xr) / 1_000_000;
-    let x5 = (x4 * xr) / 1_000_000;
-    let mut t = 1_000_000i128 - x1 + x2 / 2 - x3 / 6 + x4 / 24 - x5 / 120;
-    if t < 0 { t = 0; }
-    // pow 16 (square 4x)
-    for _ in 0..4 {
-        t = (t * t) / 1_000_000;
+    /// The reporter posts a reading, in the threshold's units.
+    pub fn propose(ctx: Context<Resolve>, reading: i64) -> Result<()> {
+        let now = Clock::get()?.unix_timestamp;
+        let m = &mut ctx.accounts.market;
+        require!(m.source == Settlement::Reporter, PulseError::WrongSource);
+        require!(m.status == Status::Active, PulseError::NotActive);
+        require!(ctx.accounts.signer.key().to_bytes() == m.oracle, PulseError::Unauthorized);
+        require!(now >= m.expiry_ts, PulseError::NotYetExpired);
+        m.reading = reading;
+        m.reading_expo = m.threshold_expo;
+        m.proposed_at = now;
+        m.status = Status::Proposed;
+        emit!(Proposed { market: m.key(), reading });
+        Ok(())
     }
-    t.clamp(0, 1_000_000)
+
+    /// The creator rejects a reading inside the dispute window. Voids the market.
+    pub fn dispute(ctx: Context<Resolve>) -> Result<()> {
+        let now = Clock::get()?.unix_timestamp;
+        let m = &mut ctx.accounts.market;
+        require!(m.status == Status::Proposed, PulseError::NotProposed);
+        require_keys_eq!(ctx.accounts.signer.key(), m.creator, PulseError::Unauthorized);
+        require!(now < m.proposed_at + m.dispute_secs, PulseError::DisputeClosed);
+        m.status = Status::Void;
+        emit!(Settled { market: m.key(), status: m.status, reading: m.reading, reading_expo: m.reading_expo });
+        Ok(())
+    }
+
+    /// Accept an undisputed reading. Anyone can call.
+    pub fn finalize(ctx: Context<Resolve>) -> Result<()> {
+        let now = Clock::get()?.unix_timestamp;
+        let m = &mut ctx.accounts.market;
+        require!(m.status == Status::Proposed, PulseError::NotProposed);
+        require!(now >= m.proposed_at + m.dispute_secs, PulseError::DisputeOpen);
+        let (v, e) = (m.reading, m.reading_expo);
+        m.settle(v, e)?;
+        emit!(Settled { market: m.key(), status: m.status, reading: v, reading_expo: e });
+        Ok(())
+    }
+
+    /// Free the funds if no reading arrived in a week. Anyone can call.
+    pub fn void_stale(ctx: Context<Resolve>) -> Result<()> {
+        let m = &mut ctx.accounts.market;
+        require!(m.status == Status::Active, PulseError::NotActive);
+        require!(Clock::get()?.unix_timestamp >= m.expiry_ts + VOID_AFTER, PulseError::NotYetExpired);
+        m.status = Status::Void;
+        emit!(Settled { market: m.key(), status: m.status, reading: 0, reading_expo: 0 });
+        Ok(())
+    }
+
+    /// Cash in every YES and NO share held, after settlement.
+    pub fn redeem(ctx: Context<Trade>) -> Result<()> {
+        let p = &mut ctx.accounts.position;
+        let amount = ctx.accounts.market.payout(p.yes, p.no)?;
+        require!(amount > 0, PulseError::NothingToRedeem);
+        p.yes = 0;
+        p.no = 0;
+        let m = &mut ctx.accounts.market;
+        m.collateral = m.collateral.checked_sub(amount).ok_or(PulseError::Math)?;
+        emit!(Redeemed { market: m.key(), owner: ctx.accounts.owner.key(), amount });
+        ctx.accounts.push(amount)
+    }
 }
 
-// ----------------------------------------------------------------------------
-// Accounts
-// ----------------------------------------------------------------------------
-
-#[account]
-pub struct Shield {
-    pub authority: Pubkey,
-    pub shield_id: [u8; 16],
-    pub usdc_mint: Pubkey,
-    pub vault: Pubkey,
-    pub yes_mint: Pubkey,
-    pub no_mint: Pubkey,
-    pub price_feed: Pubkey,
-    pub trigger_threshold: i64,
-    pub resolved_price: i64,
-    pub start_ts: i64,
-    pub expiry_ts: i64,
-    pub base_liquidity: u64,
-    pub vault_usdc: u64,
-    pub total_yes: u64,
-    pub total_no: u64,
-    pub probability_bps: u16,
-    pub status: u8,
-    pub bump: u8,
-    pub vault_bump: u8,
-}
-
-impl Shield {
-    pub const LEN: usize = 8  // discriminator
-        + 32 + 16 + 32 + 32 + 32 + 32 + 32
-        + 8 + 8 + 8 + 8
-        + 8 + 8 + 8 + 8
-        + 2 + 1 + 1 + 1
-        + 32; // padding
-}
-
-#[repr(u8)]
-pub enum ShieldStatus {
-    Active = 0,
-    Triggered = 1,
-    Expired = 2,
-}
-
-// ----------------------------------------------------------------------------
-// Contexts
-// ----------------------------------------------------------------------------
+// ---------------------------------------------------------------- accounts
 
 #[derive(Accounts)]
-#[instruction(shield_id: [u8; 16])]
-pub struct InitializeShield<'info> {
+#[instruction(market_id: [u8; 16])]
+pub struct CreateMarket<'info> {
     #[account(mut)]
-    pub authority: Signer<'info>,
-
+    pub creator: Signer<'info>,
     #[account(
-        init,
-        payer = authority,
-        space = Shield::LEN,
-        seeds = [b"shield", shield_id.as_ref()],
-        bump,
+        init, payer = creator, space = 8 + Market::INIT_SPACE,
+        seeds = [b"market", creator.key().as_ref(), market_id.as_ref()], bump,
     )]
-    pub shield: Account<'info, Shield>,
-
-    pub usdc_mint: Account<'info, Mint>,
-
+    pub market: Box<Account<'info, Market>>,
     #[account(
-        init,
-        payer = authority,
-        token::mint = usdc_mint,
-        token::authority = shield,
-        seeds = [b"vault", shield.key().as_ref()],
-        bump,
+        init, payer = creator, space = 8 + Position::INIT_SPACE,
+        seeds = [b"position", market.key().as_ref(), creator.key().as_ref()], bump,
     )]
-    pub vault: Account<'info, TokenAccount>,
-
+    pub position: Box<Account<'info, Position>>,
+    #[account(constraint = usdc_mint.decimals == 6 @ PulseError::BadMint)]
+    pub usdc_mint: Box<Account<'info, Mint>>,
     #[account(
-        init,
-        payer = authority,
-        mint::decimals = 6,
-        mint::authority = shield,
+        init, payer = creator, token::mint = usdc_mint, token::authority = market,
+        seeds = [b"vault", market.key().as_ref()], bump,
     )]
-    pub yes_mint: Account<'info, Mint>,
-
-    #[account(
-        init,
-        payer = authority,
-        mint::decimals = 6,
-        mint::authority = shield,
-    )]
-    pub no_mint: Account<'info, Mint>,
-
-    /// CHECK: pyth price-update account; parsed off-chain in demo. Validated by pubkey match in resolve.
-    pub price_feed: UncheckedAccount<'info>,
-
+    pub vault: Box<Account<'info, TokenAccount>>,
+    #[account(mut, token::mint = usdc_mint, token::authority = creator)]
+    pub creator_usdc: Box<Account<'info, TokenAccount>>,
     pub token_program: Program<'info, Token>,
     pub system_program: Program<'info, System>,
-    pub rent: Sysvar<'info, Rent>,
 }
 
 #[derive(Accounts)]
-pub struct UnderwritePool<'info> {
-    #[account(mut, seeds = [b"shield", shield.shield_id.as_ref()], bump = shield.bump)]
-    pub shield: Account<'info, Shield>,
+pub struct Trade<'info> {
     #[account(mut)]
-    pub lp: Signer<'info>,
-    #[account(mut, constraint = lp_usdc.mint == shield.usdc_mint)]
-    pub lp_usdc: Account<'info, TokenAccount>,
-    #[account(mut, address = shield.vault)]
-    pub vault: Account<'info, TokenAccount>,
-    #[account(mut, address = shield.yes_mint)]
-    pub yes_mint: Account<'info, Mint>,
-    #[account(mut, address = shield.no_mint)]
-    pub no_mint: Account<'info, Mint>,
-    #[account(mut)]
-    pub lp_yes: Account<'info, TokenAccount>,
-    #[account(mut)]
-    pub lp_no: Account<'info, TokenAccount>,
+    pub owner: Signer<'info>,
+    #[account(
+        mut, has_one = usdc_mint,
+        seeds = [b"market", market.creator.as_ref(), market.market_id.as_ref()], bump = market.bump,
+    )]
+    pub market: Box<Account<'info, Market>>,
+    #[account(
+        init_if_needed, payer = owner, space = 8 + Position::INIT_SPACE,
+        seeds = [b"position", market.key().as_ref(), owner.key().as_ref()], bump,
+    )]
+    pub position: Box<Account<'info, Position>>,
+    pub usdc_mint: Box<Account<'info, Mint>>,
+    #[account(mut, seeds = [b"vault", market.key().as_ref()], bump = market.vault_bump)]
+    pub vault: Box<Account<'info, TokenAccount>>,
+    #[account(mut, token::mint = usdc_mint, token::authority = owner)]
+    pub owner_usdc: Box<Account<'info, TokenAccount>>,
     pub token_program: Program<'info, Token>,
+    pub system_program: Program<'info, System>,
+}
+
+impl<'info> Trade<'info> {
+    fn open_position(&mut self, bump: u8) {
+        self.position.owner = self.owner.key();
+        self.position.market = self.market.key();
+        self.position.bump = bump;
+    }
+
+    fn pull(&self, amount: u64) -> Result<()> {
+        token::transfer_checked(
+            CpiContext::new(
+                self.token_program.key(),
+                TransferChecked {
+                    from: self.owner_usdc.to_account_info(),
+                    mint: self.usdc_mint.to_account_info(),
+                    to: self.vault.to_account_info(),
+                    authority: self.owner.to_account_info(),
+                },
+            ),
+            amount,
+            self.usdc_mint.decimals,
+        )
+    }
+
+    fn push(&self, amount: u64) -> Result<()> {
+        let m = &self.market;
+        let seeds: &[&[u8]] = &[b"market", m.creator.as_ref(), m.market_id.as_ref(), &[m.bump]];
+        token::transfer_checked(
+            CpiContext::new_with_signer(
+                self.token_program.key(),
+                TransferChecked {
+                    from: self.vault.to_account_info(),
+                    mint: self.usdc_mint.to_account_info(),
+                    to: self.owner_usdc.to_account_info(),
+                    authority: self.market.to_account_info(),
+                },
+                &[seeds],
+            ),
+            amount,
+            self.usdc_mint.decimals,
+        )
+    }
 }
 
 #[derive(Accounts)]
-pub struct BuyProtection<'info> {
-    #[account(mut, seeds = [b"shield", shield.shield_id.as_ref()], bump = shield.bump)]
-    pub shield: Account<'info, Shield>,
+pub struct SettleWithPyth<'info> {
     #[account(mut)]
-    pub buyer: Signer<'info>,
-    #[account(mut, constraint = buyer_usdc.mint == shield.usdc_mint)]
-    pub buyer_usdc: Account<'info, TokenAccount>,
-    #[account(mut, address = shield.vault)]
-    pub vault: Account<'info, TokenAccount>,
-    #[account(mut, address = shield.yes_mint)]
-    pub yes_mint: Account<'info, Mint>,
-    #[account(mut)]
-    pub buyer_yes: Account<'info, TokenAccount>,
-    pub token_program: Program<'info, Token>,
+    pub market: Box<Account<'info, Market>>,
+    /// CHECK: owner, layout, feed and time are verified in `pyth::read_at`.
+    pub price_update: UncheckedAccount<'info>,
 }
 
 #[derive(Accounts)]
-pub struct ResolveShield<'info> {
-    #[account(mut, seeds = [b"shield", shield.shield_id.as_ref()], bump = shield.bump)]
-    pub shield: Account<'info, Shield>,
-    pub authority: Signer<'info>,
-    /// CHECK: resolved vs stored price_feed pubkey
-    pub price_feed: UncheckedAccount<'info>,
+pub struct Resolve<'info> {
+    pub signer: Signer<'info>,
+    #[account(mut)]
+    pub market: Box<Account<'info, Market>>,
 }
 
-#[derive(Accounts)]
-pub struct ClaimPayout<'info> {
-    #[account(mut, seeds = [b"shield", shield.shield_id.as_ref()], bump = shield.bump)]
-    pub shield: Account<'info, Shield>,
-    #[account(mut)]
-    pub claimer: Signer<'info>,
-    #[account(mut, address = shield.yes_mint)]
-    pub yes_mint: Account<'info, Mint>,
-    #[account(mut, address = shield.no_mint)]
-    pub no_mint: Account<'info, Mint>,
-    #[account(mut)]
-    pub claimer_yes: Account<'info, TokenAccount>,
-    #[account(mut)]
-    pub claimer_no: Account<'info, TokenAccount>,
-    #[account(mut, constraint = claimer_usdc.mint == shield.usdc_mint)]
-    pub claimer_usdc: Account<'info, TokenAccount>,
-    #[account(mut, address = shield.vault)]
-    pub vault: Account<'info, TokenAccount>,
-    pub token_program: Program<'info, Token>,
-}
-
-// ----------------------------------------------------------------------------
-// Events + errors
-// ----------------------------------------------------------------------------
+// ---------------------------------------------------------------- events, errors
 
 #[event]
-pub struct ProtectionBought { pub buyer: Pubkey, pub yes_shares: u64, pub premium: u64, pub price_bps: u16 }
+pub struct Traded {
+    pub market: Pubkey,
+    pub owner: Pubkey,
+    pub side: Side,
+    pub buy: bool,
+    pub shares: u64,
+    pub usdc: u64,
+    pub fee: u64,
+}
+
 #[event]
-pub struct ShieldResolved  { pub shield: Pubkey, pub triggered: bool, pub observed_price: i64 }
+pub struct LiquidityChanged {
+    pub market: Pubkey,
+    pub owner: Pubkey,
+    pub added: bool,
+    pub lp: u64,
+}
+
 #[event]
-pub struct PayoutClaimed   { pub claimer: Pubkey, pub shares: u64, pub triggered: bool }
+pub struct Proposed {
+    pub market: Pubkey,
+    pub reading: i64,
+}
+
+#[event]
+pub struct Settled {
+    pub market: Pubkey,
+    pub status: Status,
+    pub reading: i64,
+    pub reading_expo: i32,
+}
+
+#[event]
+pub struct Redeemed {
+    pub market: Pubkey,
+    pub owner: Pubkey,
+    pub amount: u64,
+}
 
 #[error_code]
 pub enum PulseError {
-    #[msg("Expiry must be in the future")]        ExpiryInPast,
-    #[msg("Probability must be <= 10000 bps")]    InvalidProbability,
-    #[msg("Shield not active")]                   ShieldNotActive,
-    #[msg("Shield has not yet expired")]          NotYetExpired,
-    #[msg("Shield not resolved")]                 ShieldNotResolved,
-    #[msg("Wrong price feed account")]            WrongFeed,
-    #[msg("Amount must be non-zero")]             ZeroAmount,
+    #[msg("Market is not active")]
+    NotActive,
+    #[msg("Trading has closed")]
+    TradingClosed,
+    #[msg("Too early")]
+    NotYetExpired,
+    #[msg("Market is not settled")]
+    NotSettled,
+    #[msg("No reading has been proposed")]
+    NotProposed,
+    #[msg("Dispute window is still open")]
+    DisputeOpen,
+    #[msg("Dispute window has closed")]
+    DisputeClosed,
+    #[msg("Amount must be above zero")]
+    ZeroAmount,
+    #[msg("Not enough shares")]
+    NotEnoughShares,
+    #[msg("Price moved past your limit")]
+    Slippage,
+    #[msg("Trade is too large for this pool")]
+    PriceOutOfRange,
+    #[msg("Nothing to redeem")]
+    NothingToRedeem,
+    #[msg("Trading pool cannot be emptied")]
+    PoolWouldBeEmpty,
+    #[msg("Too much liquidity")]
+    TooMuchLiquidity,
+    #[msg("Opening deposit is too small")]
+    DepositTooSmall,
+    #[msg("Opening price is out of range")]
+    BadOpeningPrice,
+    #[msg("Invalid schedule")]
+    BadSchedule,
+    #[msg("Fee is too high")]
+    FeeTooHigh,
+    #[msg("Exponent is out of range")]
+    BadExponent,
+    #[msg("Mint must have 6 decimals")]
+    BadMint,
+    #[msg("Reporter must differ from creator")]
+    ReporterIsCreator,
+    #[msg("Wrong settlement source for this market")]
+    WrongSource,
+    #[msg("Signer is not allowed to do this")]
+    Unauthorized,
+    #[msg("Not a fully verified Pyth price account")]
+    BadPriceAccount,
+    #[msg("Wrong price feed")]
+    WrongFeed,
+    #[msg("Price update does not straddle expiry")]
+    WrongPriceTime,
+    #[msg("Price is too uncertain")]
+    PriceTooUncertain,
+    #[msg("Arithmetic error")]
+    Math,
 }

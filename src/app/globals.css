@@ -65,16 +65,6 @@ summary::-webkit-details-marker { display: none; }
 .fadein { animation: enter 200ms ease-out both; }
 /* Dialogs are centred with `translate`, so `scale` is safe to animate. */
 
-.wallet-adapter-button {
-  background: var(--color-indigo-navy) !important;
-  border-radius: 999px !important;
-  height: 42px !important;
-  font: 600 14px var(--font-sans) !important;
-  padding: 0 18px !important;
-}
-.wallet-adapter-modal-wrapper { background: #fff !important; border-radius: 28px !important; color: var(--color-indigo-ink) !important; }
-.wallet-adapter-modal-title { color: var(--color-indigo-ink) !important; }
-.wallet-adapter-modal-list .wallet-adapter-button { color: #fff !important; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 1ms !important; transition-duration: 1ms !important; scroll-behavior: auto !important; }

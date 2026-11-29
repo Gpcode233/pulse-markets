@@ -18,5 +18,5 @@ Inner radius = outer radius minus padding. Press scales to 0.97 over 150ms. Entr
 `<Thermal shape="umbrella|coin|servers|flame|lifebuoy" />` renders an object; `<Thermal />` renders a heat field. Objects wear their real materials (navy cloth, black metal, gold, black server cases, fire, orange life ring); thermal colour stays on backgrounds and gauges. Objects hold still; only fire, server lights and rain move. Both share one WebGL context (`src/lib/thermalGl.ts`), pause off-screen and fall back to CSS gradients.
 
 ## Words
-Say: cover, payout, you pay, you get, chance it happens. Keep out of customer screens: AMM, YES/NO, implied probability, tau, LVR, oracle.
+Say: Yes, No, payout, you pay, you get if right, you lose if wrong, chance it happens. "Yes, it happens" and "No, it doesn’t" are the two sides. Keep out of customer screens: AMM, shares, implied probability, tau, LVR, oracle.
 Never call covers insurance. Keep the event-contract note in checkout and footers. Label example numbers. Show possible losses beside possible gains.
