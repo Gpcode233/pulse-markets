@@ -46,9 +46,12 @@ function reporterKey(): PublicKey {
 
 async function solMarket(): Promise<NewMarket> {
   const feed = FEED_BY_SYMBOL.SOL;
-  const r = await fetch(`${HERMES}/v2/updates/price/latest?ids[]=${feed}&parsed=true`);
-  const p = (await r.json()).parsed[0].price;
-  const spot = Number(p.price) * 10 ** p.expo;
+  let spot = Number(f.spot);
+  if (!spot) {
+    const r = await fetch(`${HERMES}/v2/updates/price/latest?ids[]=${feed}&parsed=true`);
+    const p = (await r.json()).parsed[0].price;
+    spot = Number(p.price) * 10 ** p.expo;
+  }
   const strike = Math.round(spot * (1 - Number(f.drop ?? 10) / 100) * 100) / 100;
   const sigma = Number(f.vol ?? 0.6) * Math.sqrt(hours / (365 * 24));
   // Chance of ending at or below the strike under a lognormal move.
