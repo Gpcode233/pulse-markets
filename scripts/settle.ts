@@ -9,19 +9,15 @@
  * - Reporter markets past the dispute window: finalize.
  * - Markets with no result 7 days after expiry: void_stale.
  */
-import { HermesClient } from "@pythnetwork/hermes-client";
-import { PythSolanaReceiver } from "@pythnetwork/pyth-solana-receiver";
-import { sendTransactions } from "@pythnetwork/solana-utils";
 import { PublicKey } from "@solana/web3.js";
 import { AnchorProvider } from "@anchor-lang/core";
 import { PmAmmClient } from "@pm-amm/sdk";
 import { USDC_MINT, explorer, fetchMarkets, send, tx, type Market } from "../src/lib/chain";
-import { MIRRORS, PREDICT_PROGRAM_ID } from "../src/lib/predict";
+import { PREDICT_PROGRAM_ID, discoverMirrors } from "../src/lib/predict";
 import { HERMES, PYTH_API_KEY, anchorWallet, conn, flags, loadKeypair, signer } from "./common";
 
 const keeper = loadKeypair();
 const wallet = anchorWallet(keeper);
-const hermes = new HermesClient(HERMES, PYTH_API_KEY ? { accessToken: PYTH_API_KEY } : {});
 if (!PYTH_API_KEY) console.warn("PYTH_API_KEY not set: Hermes will refuse, so Pyth markets can't settle. Reporter markets still work.");
 const VOID_AFTER = 7 * 86_400_000;
 const predict = PmAmmClient.fromProvider(
@@ -29,8 +25,10 @@ const predict = PmAmmClient.fromProvider(
 );
 
 /** Resolves each PREDICT mirror the same way its Pulse market settled. */
-async function resolveMirrors(byAddress: Map<string, Market>) {
-  for (const x of MIRRORS) {
+async function resolveMirrors(all: Market[]) {
+  const byAddress = new Map(all.map((m) => [m.address.toBase58(), m]));
+  const { mirrors } = await discoverMirrors(conn, all.filter((m) => m.creator.equals(keeper.publicKey)));
+  for (const x of mirrors) {
     try {
       const pm = await predict.fetchMarket(new PublicKey(x.predict));
       if (!pm || pm.resolved || Date.now() / 1000 < pm.endTs.toNumber()) continue;
@@ -49,6 +47,12 @@ async function resolveMirrors(byAddress: Map<string, Market>) {
 }
 
 async function settlePyth(m: Market) {
+  if (!PYTH_API_KEY) return;
+  // Loaded only when needed: the Pyth receiver SDK pulls in an older web3.js stack.
+  const { HermesClient } = await import("@pythnetwork/hermes-client");
+  const { PythSolanaReceiver } = await import("@pythnetwork/pyth-solana-receiver");
+  const { sendTransactions } = await import("@pythnetwork/solana-utils");
+  const hermes = new HermesClient(HERMES, { accessToken: PYTH_API_KEY });
   const expiry = Math.floor(m.pool.expiryTs / 1000);
   const update = await hermes.getPriceUpdatesAtTimestamp(expiry, [m.oracle], { encoding: "base64" });
   const receiver = new PythSolanaReceiver({ connection: conn, wallet: wallet as any });
@@ -81,7 +85,7 @@ async function tick() {
       console.error(`✗ ${m.slug} ${m.address.toBase58()}: ${e instanceof Error ? e.message : e}`);
     }
   }
-  await resolveMirrors(new Map((await fetchMarkets(conn)).map((m) => [m.address.toBase58(), m])));
+  await resolveMirrors(await fetchMarkets(conn));
 }
 
 async function main() {

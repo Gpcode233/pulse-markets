@@ -28,7 +28,7 @@ People who want cover buy **Yes**. People who think it won't happen buy **No**, 
 | Pulse program | `9hKk7uXz9aww2Nqvsfx4zKgaKvXwNBYi8Z3tDLKq98wW` |
 | Collateral (PREDICT devnet mock USDC, public faucet) | `3WQ8hCqTNwjrh8WzE2XyoZoUrd1miPcwWfMkmFPUMEWZ` |
 | PREDICT pm-AMM program | `GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y` |
-| Markets and their PREDICT mirrors | [`src/data/predict-markets.json`](src/data/predict-markets.json) |
+| PREDICT mirrors | Found on-chain by the app (`discoverMirrors`), recorded in [`src/data/predict-markets.json`](src/data/predict-markets.json) |
 
 In the app, open the wallet menu and tap **Get 1,000 test USDC** (and **Get 1 devnet SOL** if needed), then trade.
 
@@ -99,6 +99,7 @@ This opens three markets from live data: SOL settles on the Pyth SOL/USD feed, w
 ## Settle
 
 ```bash
+pnpm tsx scripts/keeper.ts --reporter <pubkey>                        # one pass: settle, re-open expired kinds, mirror to PREDICT
 pnpm tsx scripts/settle.ts --watch 60                                  # keeper: Pyth settlement, finalize, void
 pnpm tsx scripts/report.ts --market <address> --reading 75             # reporter posts the result after expiry
 pnpm tsx scripts/report.ts --market <address> --dispute                # creator rejects it inside the window

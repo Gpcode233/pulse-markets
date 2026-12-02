@@ -13,7 +13,7 @@ import { tx, type Run } from "@/lib/chain";
 import { cents, endsOn, SIDE_LABEL, statusLine, type View } from "@/lib/markets";
 import { canTrade, price, quoteBuy, type Pool, type Side } from "@/lib/pmAmm";
 import { cn, formatUsd } from "@/lib/utils";
-import { mirrorOf, predictBuyIxs, predictYesPrice, quotePredictBuy, type PredictQuote } from "@/lib/predict";
+import { predictBuyIxs, predictYesPrice, quotePredictBuy, type Mirror, type PredictQuote } from "@/lib/predict";
 
 const SIDES: Side[] = ["yes", "no"];
 /** Extra the price may move between review and confirmation. */
@@ -52,15 +52,15 @@ interface Props {
   run: Run;
   /** PREDICT pm-AMM mirror of the selected market, if one exists. */
   predictMarket: MarketAccount | null;
+  mirror: Mirror | null;
   onDone: () => void;
 }
 
 type Venue = "pulse" | "predict";
 
-export function GetCover({ now, views, selected, side, onSelect, onSide, run, predictMarket, onDone }: Props) {
+export function GetCover({ now, views, selected, side, onSelect, onSide, run, predictMarket, mirror, onDone }: Props) {
   const { publicKey } = useWallet();
   const { connection } = useConnection();
-  const mirror = mirrorOf(selected.m.address);
   const [venueWanted, setVenue] = React.useState<Venue>("pulse");
   const venue: Venue = mirror && predictMarket ? venueWanted : "pulse";
   const [predictQuoted, setPredictQuoted] = React.useState<PredictQuote | null>(null);

@@ -13,7 +13,7 @@ import { AnchorProvider } from "@anchor-lang/core";
 import { PmAmmClient } from "@pm-amm/sdk";
 import { USDC_MINT, fetchMarkets } from "../src/lib/chain";
 import { price } from "../src/lib/pmAmm";
-import { MIRRORS, PREDICT_PROGRAM_ID, mirrorName, type Mirror } from "../src/lib/predict";
+import { MIRRORS, PREDICT_PROGRAM_ID, discoverMirrors, mirrorName, type Mirror } from "../src/lib/predict";
 import { anchorWallet, conn, flags, loadKeypair } from "./common";
 
 const FILE = path.join(__dirname, "../src/data/predict-markets.json");
@@ -29,9 +29,10 @@ async function main() {
   const live = (await fetchMarkets(conn)).filter(
     (m) => m.creator.equals(kp.publicKey) && m.mint.equals(USDC_MINT) && m.status === "active" && m.pool.closeTs - now > 15 * 60_000,
   );
-  console.log(`Keeper ${kp.publicKey.toBase58()}: ${live.length} live Pulse markets, ${MIRRORS.length} mirrors on file`);
+  const { mirrors } = await discoverMirrors(conn, live);
+  console.log(`Keeper ${kp.publicKey.toBase58()}: ${live.length} live Pulse markets, ${mirrors.length} already mirrored`);
   for (const m of live) {
-    if (out.some((x) => x.pulse === m.address.toBase58())) continue;
+    if (mirrors.some((x) => x.pulse === m.address.toBase58())) continue;
     const name = mirrorName(m);
     const yes = price(m.pool, "yes");
     const r = await client.send.createMarket({

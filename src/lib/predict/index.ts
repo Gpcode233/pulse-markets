@@ -10,7 +10,7 @@
 import { Buffer } from "buffer";
 import { ComputeBudgetProgram, PublicKey, type Connection, type TransactionInstruction } from "@solana/web3.js";
 import { createAssociatedTokenAccountIdempotentInstruction, getAssociatedTokenAddressSync } from "@solana/spl-token";
-import { CU, PmAmmClient, type MarketAccount, type SwapDirection } from "@pm-amm/sdk";
+import { CU, PmAmmClient, decodeName, type MarketAccount, type SwapDirection } from "@pm-amm/sdk";
 import mirrors from "@/data/predict-markets.json";
 import { USDC_MINT, type Market } from "@/lib/chain";
 import type { Side } from "@/lib/pmAmm";
@@ -29,13 +29,46 @@ export interface Mirror {
   name: string;
 }
 
+/** Mirrors recorded by scripts/predict-markets.ts. The app also finds new ones on-chain (discoverMirrors). */
 export const MIRRORS: Mirror[] = mirrors as Mirror[];
-export const mirrorOf = (pulse: PublicKey | string): Mirror | undefined => {
-  const k = typeof pulse === "string" ? pulse : pulse.toBase58();
-  return MIRRORS.find((m) => m.pulse === k);
-};
 
 export const readOnlyClient = (conn: Connection) => PmAmmClient.readOnly(conn, PREDICT_PROGRAM_ID, USDC_MINT);
+
+/** Current PREDICT Market account size (filters out older layouts). */
+const MARKET_SIZE = 443;
+
+/**
+ * Finds the PREDICT mirror of each Pulse market on-chain: a market whose authority is the
+ * Pulse market's creator, with the same name Pulse gives it and an end time within 15 minutes
+ * of the Pulse expiry. Recorded mirrors in MIRRORS win.
+ */
+export async function discoverMirrors(conn: Connection, pulse: Market[]): Promise<{ mirrors: Mirror[]; accounts: Record<string, MarketAccount> }> {
+  const c = readOnlyClient(conn);
+  const ns = c.program.account as unknown as {
+    market: { all(f: unknown[]): Promise<{ publicKey: PublicKey; account: MarketAccount }[]> };
+  };
+  const creators = [...new Set(pulse.map((m) => m.creator.toBase58()))];
+  const found = (await Promise.all(
+    creators.map((a) => ns.market.all([{ dataSize: MARKET_SIZE }, { memcmp: { offset: 8, bytes: a } }]).catch(() => [])),
+  )).flat();
+  const accounts: Record<string, MarketAccount> = {};
+  const mirrors: Mirror[] = [];
+  for (const m of pulse) {
+    const key = m.address.toBase58();
+    const recorded = MIRRORS.find((x) => x.pulse === key);
+    const hit = recorded
+      ? found.find((f) => f.publicKey.toBase58() === recorded.predict)
+      : found.find((f) => {
+          if (!f.account.authority.equals(m.creator)) return false;
+          if (Math.abs(f.account.endTs.toNumber() - m.pool.expiryTs / 1000) > 900) return false;
+          return decodeName(f.account.name as unknown as number[]) === mirrorName(m);
+        });
+    if (!hit) continue;
+    accounts[key] = hit.account;
+    mirrors.push(recorded ?? { pulse: key, predict: hit.publicKey.toBase58(), slug: m.slug, name: mirrorName(m) });
+  }
+  return { mirrors, accounts };
+}
 
 /** Short market name for PREDICT (64-byte limit). */
 export function mirrorName(m: Market): string {
@@ -104,22 +137,19 @@ export interface PredictHolding {
   no: number;
 }
 
-/** Owner's YES/NO balances on every mirror market, in one RPC round per batch. */
-export async function fetchPredictHoldings(conn: Connection, owner: PublicKey | null): Promise<{ markets: Record<string, MarketAccount>; holdings: PredictHolding[] }> {
-  if (!MIRRORS.length) return { markets: {}, holdings: [] };
+/** Owner's YES/NO balances on every mirror market. */
+export async function fetchPredictHoldings(
+  conn: Connection, owner: PublicKey | null, mirrors: Mirror[], accounts: Record<string, MarketAccount>,
+): Promise<PredictHolding[]> {
+  if (!owner || !mirrors.length) return [];
   const c = readOnlyClient(conn);
-  const pdas = MIRRORS.map((x) => new PublicKey(x.predict));
-  const ns = c.program.account as unknown as { market: { fetchMultiple(a: PublicKey[]): Promise<(MarketAccount | null)[]> } };
-  const accts = await ns.market.fetchMultiple(pdas);
-  const markets: Record<string, MarketAccount> = {};
-  accts.forEach((a, i) => { if (a) markets[MIRRORS[i].pulse] = a; });
-  if (!owner) return { markets, holdings: [] };
+  const pdas = mirrors.map((x) => new PublicKey(x.predict));
   const atas = pdas.flatMap((p) => [getAssociatedTokenAddressSync(c.yesMint(p), owner), getAssociatedTokenAddressSync(c.noMint(p), owner)]);
   const infos = await conn.getMultipleAccountsInfo(atas);
   const amt = (i: number) => (infos[i] ? Number(infos[i]!.data.readBigUInt64LE(64)) / UNIT : 0);
-  const holdings = MIRRORS.map((mirror, i) => ({ mirror, market: markets[mirror.pulse], yes: amt(2 * i), no: amt(2 * i + 1) }))
+  return mirrors
+    .map((mirror, i) => ({ mirror, market: accounts[mirror.pulse], yes: amt(2 * i), no: amt(2 * i + 1) }))
     .filter((h) => h.market && (h.yes > 0 || h.no > 0));
-  return { markets, holdings };
 }
 
 /** Claim winnings on a resolved mirror. */

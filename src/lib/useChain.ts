@@ -4,7 +4,7 @@ import { useConnection } from "@solana/wallet-adapter-react";
 import { LAMPORTS_PER_SOL, type PublicKey } from "@solana/web3.js";
 import { fetchHoldings, fetchMarkets, fetchUsdc, type Holding, type Market } from "@/lib/chain";
 import { fetchPushPrices } from "@/lib/pythPush";
-import { fetchPredictHoldings } from "@/lib/predict";
+import { discoverMirrors, fetchPredictHoldings } from "@/lib/predict";
 
 interface Live<T> {
   data: T | null;
@@ -94,12 +94,19 @@ export function useNow(ms = 30_000): number | null {
   return now;
 }
 
-/** PREDICT pm-AMM mirror markets (by Pulse market address) and the owner's mirror positions. */
-export function usePredict(owner: PublicKey | null) {
+/** PREDICT pm-AMM mirrors of the given Pulse markets, their accounts, and the owner's mirror positions. */
+export function usePredict(markets: Market[] | null, owner: PublicKey | null) {
   const { connection } = useConnection();
+  const key = (markets ?? []).map((m) => m.address.toBase58()).join(",");
   return usePoll(
-    () => fetchPredictHoldings(connection, owner),
+    markets
+      ? async () => {
+          const { mirrors, accounts } = await discoverMirrors(connection, markets);
+          const holdings = await fetchPredictHoldings(connection, owner, mirrors, accounts);
+          return { mirrors, accounts, holdings };
+        }
+      : null,
     20_000,
-    [connection, owner?.toBase58()],
+    [connection, key, owner?.toBase58()],
   );
 }

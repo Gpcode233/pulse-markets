@@ -35,7 +35,7 @@ export default function AppPage() {
   const { push } = useToast();
   const markets = useMarkets();
   const holdings = useHoldings(publicKey);
-  const predict = usePredict(publicKey);
+  const predict = usePredict(markets.data, publicKey);
   const prices = usePythPrices((markets.data ?? []).filter((m) => m.settlement === "pyth").map((m) => m.oracle));
   const views = React.useMemo(() => (markets.data ?? []).map((m) => describe(m, prices)), [markets.data, prices]);
   const selected = views.find((v) => v.m.address.toBase58() === selectedId) ?? views[0];
@@ -114,7 +114,8 @@ export default function AppPage() {
                   onSelect={setSelectedId}
                   onSide={setSide}
                   run={run}
-                  predictMarket={predict.data?.markets[selected.m.address.toBase58()] ?? null}
+                  predictMarket={predict.data?.accounts[selected.m.address.toBase58()] ?? null}
+                  mirror={predict.data?.mirrors.find((x) => x.pulse === selected.m.address.toBase58()) ?? null}
                   onDone={() => setTab("mine")}
                 />
               </TabsContent>
