@@ -1,4 +1,5 @@
 # Pulse Markets: two-sided event markets on Solana
+n[![tests](https://github.com/Gpcode233/pulse-markets/actions/workflows/tests.yml/badge.svg)](https://github.com/Gpcode233/pulse-markets/actions/workflows/tests.yml)
 
 Built for the [Solana Perps and Prediction Markets Hackathon](https://hackathons.solana.com/hackathons/perps-and-prediction-markets).
 
