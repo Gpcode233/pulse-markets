@@ -154,6 +154,19 @@ function Account() {
     }
   };
 
+  const [faucet, setFaucet] = React.useState<"idle" | "busy" | "done" | "fail">("idle");
+  const getUsdc = async () => {
+    setFaucet("busy");
+    try {
+      const r = await fetch("/api/faucet", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ wallet: address }) });
+      if (!r.ok) throw new Error(String(r.status));
+      setFaucet("done");
+      setTimeout(bal.refresh, 2500);
+    } catch {
+      setFaucet("fail");
+    }
+  };
+
   const lowSol = bal.data !== null && bal.data.sol < 0.01;
   const noUsdc = bal.data !== null && bal.data.usdc < 1;
 
@@ -205,9 +218,10 @@ function Account() {
             </button>
           )}
           {noUsdc && (
-            <a href="https://faucet.circle.com/" target="_blank" rel="noreferrer" className="press flex items-center justify-between rounded-[14px] bg-canvas px-3.5 py-3 text-[15px] font-semibold hover:bg-indigo-navy/8">
-              Get devnet USDC from Circle<IconArrowUpRight size={18} />
-            </a>
+            <button onClick={getUsdc} disabled={faucet === "busy" || faucet === "done"} className="press flex items-center justify-between rounded-[14px] bg-canvas px-3.5 py-3 text-left text-[15px] font-semibold hover:bg-indigo-navy/8 disabled:opacity-70">
+              {faucet === "busy" ? "Requesting 1,000 test USDC…" : faucet === "done" ? "1,000 test USDC received" : faucet === "fail" ? "Faucet busy (once an hour). Try later" : "Get 1,000 test USDC"}
+              {faucet === "busy" ? <IconLoader2 size={18} className="animate-spin" /> : faucet === "done" ? <IconCheck size={18} /> : <IconChevronRight size={18} />}
+            </button>
           )}
         </div>
       )}

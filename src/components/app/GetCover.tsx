@@ -1,7 +1,9 @@
 "use client";
 import * as React from "react";
 import { IconCheck, IconLoader2 } from "@tabler/icons-react";
-import { useWallet } from "@solana/wallet-adapter-react";
+import { useConnection, useWallet } from "@solana/wallet-adapter-react";
+import { PublicKey } from "@solana/web3.js";
+import type { MarketAccount } from "@pm-amm/sdk";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Slider } from "@/components/ui/slider";
@@ -11,6 +13,7 @@ import { tx, type Run } from "@/lib/chain";
 import { cents, endsOn, SIDE_LABEL, statusLine, type View } from "@/lib/markets";
 import { canTrade, price, quoteBuy, type Pool, type Side } from "@/lib/pmAmm";
 import { cn, formatUsd } from "@/lib/utils";
+import { mirrorOf, predictBuyIxs, predictYesPrice, quotePredictBuy, type PredictQuote } from "@/lib/predict";
 
 const SIDES: Side[] = ["yes", "no"];
 /** Extra the price may move between review and confirmation. */
@@ -47,11 +50,20 @@ interface Props {
   onSelect: (id: string) => void;
   onSide: (side: Side) => void;
   run: Run;
+  /** PREDICT pm-AMM mirror of the selected market, if one exists. */
+  predictMarket: MarketAccount | null;
   onDone: () => void;
 }
 
-export function GetCover({ now, views, selected, side, onSelect, onSide, run, onDone }: Props) {
+type Venue = "pulse" | "predict";
+
+export function GetCover({ now, views, selected, side, onSelect, onSide, run, predictMarket, onDone }: Props) {
   const { publicKey } = useWallet();
+  const { connection } = useConnection();
+  const mirror = mirrorOf(selected.m.address);
+  const [venueWanted, setVenue] = React.useState<Venue>("pulse");
+  const venue: Venue = mirror && predictMarket ? venueWanted : "pulse";
+  const [predictQuoted, setPredictQuoted] = React.useState<PredictQuote | null>(null);
   const pool = selected.m.pool;
   const cap = Math.min(5000, maxPayout(pool, side, now));
   const [payout, setPayout] = React.useState(100);
@@ -59,7 +71,14 @@ export function GetCover({ now, views, selected, side, onSelect, onSide, run, on
   const [step, setStep] = React.useState<"closed" | "review" | "busy" | "done">("closed");
   const [quoted, setQuoted] = React.useState({ total: 0, shares: 0 });
   const quoteRef = React.useRef<HTMLElement>(null);
-  const quote = amount > 0 ? quoteBuy(pool, side, amount, now) : null;
+  const pulseQuote = amount > 0 ? quoteBuy(pool, side, amount, now) : null;
+  const pq = venue === "predict" && predictMarket && amount > 0 ? quotePredictBuy(predictMarket, side, amount, Math.floor(now / 1000)) : null;
+  const quote = venue === "predict" ? (pq ? { total: pq.cost } : null) : pulseQuote;
+  const sidePrice = (s: Side) => {
+    if (venue !== "predict" || !predictMarket) return cents(pool, s);
+    const y = predictYesPrice(predictMarket);
+    return `${Math.round((s === "yes" ? y : 1 - y) * 100)}¢`;
+  };
   const open = canTrade(pool, now);
   const word = side === "yes" ? "Yes" : "No";
   const variant = side === "yes" ? "orange" : "primary";
@@ -68,7 +87,9 @@ export function GetCover({ now, views, selected, side, onSelect, onSide, run, on
   const confirm = async () => {
     setStep("busy");
     const maxCost = quoted.total * (1 + SLIPPAGE) + 0.01;
-    const ok = await run(`Bought ${word}`, () => tx.buy(publicKey!, selected.m, side, quoted.shares, maxCost));
+    const ok = venue === "predict" && mirror && predictMarket && predictQuoted
+      ? await run(`Bought ${word} on PREDICT pm-AMM`, () => predictBuyIxs(connection, publicKey!, new PublicKey(mirror.predict), predictMarket, side, predictQuoted))
+      : await run(`Bought ${word}`, () => tx.buy(publicKey!, selected.m, side, quoted.shares, maxCost));
     setStep(ok ? "done" : "review");
   };
 
@@ -131,10 +152,19 @@ export function GetCover({ now, views, selected, side, onSelect, onSide, run, on
                 )}
               >
                 <span className="block text-[15px] font-semibold">{SIDE_LABEL[s]}</span>
-                <span className="tabular block text-sm">{cents(pool, s)} per $1</span>
+                <span className="tabular block text-sm">{sidePrice(s)} per $1</span>
               </button>
             ))}
           </div>
+          {mirror && predictMarket && (
+            <div role="group" aria-label="Where to trade" className="mt-3 grid grid-cols-2 gap-1 rounded-full border border-silver-lining p-1 text-[14px] font-semibold">
+              {(["pulse", "predict"] as const).map((v) => (
+                <button key={v} aria-pressed={venue === v} onClick={() => setVenue(v)} className={cn("press rounded-full px-3 py-2", venue === v ? "bg-indigo-navy text-white" : "text-muted-ink hover:text-indigo-ink")}>
+                  {v === "pulse" ? `Pulse pool · ${pool.feeBps / 100}% fee` : "PREDICT pm-AMM · 2% fee"}
+                </button>
+              ))}
+            </div>
+          )}
           <p className="mt-3 text-[15px] leading-relaxed text-muted-ink">{selected.rule[side]}</p>
           <p id="payout-label" className="mt-5 font-semibold">How much would you want to receive?</p>
           <p className="tabular mt-2 font-[family-name:var(--font-display)] text-[46px] font-semibold leading-none tracking-[-0.045em] sm:text-[56px]">{formatUsd(amount, 0)}</p>
@@ -160,13 +190,15 @@ export function GetCover({ now, views, selected, side, onSelect, onSide, run, on
           <div className="mt-3 flex justify-between gap-4"><dt className="text-muted-ink">Ends</dt><dd className="text-right font-semibold">{endsOn(pool.expiryTs)}</dd></div>
         </dl>
         <div className="px-2 pb-2 pt-4">
-          <Button variant={variant} size="lg" className="h-14 w-full text-[17px]" disabled={!quote} onClick={() => { if (quote) { setQuoted({ total: quote.total, shares: amount }); setStep("review"); } }}>
+          <Button variant={variant} size="lg" className="h-14 w-full text-[17px]" disabled={!quote} onClick={() => { if (quote) { setQuoted({ total: quote.total, shares: pq ? pq.shares : amount }); setPredictQuoted(pq); setStep("review"); } }}>
             {!open ? "Trading has closed" : quote ? `Review ${word}` : "Not available"}
           </Button>
           <details className="mt-3 px-2 text-[15px]">
             <summary className="list-none py-2 font-semibold underline underline-offset-[0.25em]">How is my price set?</summary>
             <p className="pb-2 leading-relaxed text-muted-ink">
-              People on both sides set it. Buying Yes makes Yes dearer and No cheaper, and the other way round. Larger amounts move the price more. The price includes a {pool.feeBps / 100}% fee for the people funding the market.
+              {venue === "predict"
+                ? "This trade goes to the same market on the PREDICT pm-AMM, a shared Solana pool with its own liquidity. Pulse resolves it from the same Pyth price or reporter result as the Pulse market. The price includes PREDICT's 2% fee."
+                : `People on both sides set it. Buying Yes makes Yes dearer and No cheaper, and the other way round. Larger amounts move the price more. The price includes a ${pool.feeBps / 100}% fee for the people funding the market.`}
             </p>
           </details>
         </div>
@@ -190,7 +222,9 @@ export function GetCover({ now, views, selected, side, onSelect, onSide, run, on
                 <div className="rounded-[18px] bg-seafoam-50 p-4 text-seafoam-700"><dt className="text-sm">You could get</dt><dd className="tabular text-2xl font-semibold">{formatUsd(quoted.shares, 0)}</dd></div>
               </dl>
               <p className="mt-4 text-[15px] leading-relaxed text-muted-ink">
-                If the price moves before your wallet confirms, you pay at most {formatUsd(quoted.total * (1 + SLIPPAGE) + 0.01)}, or nothing happens. If you’re wrong, you lose what you paid. You can sell before trading closes. This is a prediction market event contract, not an insurance policy.
+                {venue === "predict"
+                  ? <>Trades on the PREDICT pm-AMM. If the price moves before your wallet confirms, you get at least {formatUsd((predictQuoted?.minOutRaw ?? 0) / 1e6, 0)} of payout, or nothing happens.</>
+                  : <>If the price moves before your wallet confirms, you pay at most {formatUsd(quoted.total * (1 + SLIPPAGE) + 0.01)}, or nothing happens.</>} If you’re wrong, you lose what you paid. You can sell before trading closes. This is a prediction market event contract, not an insurance policy.
               </p>
               <Button variant={variant} size="lg" className="mt-6 h-14 w-full text-[17px]" disabled={step === "busy"} onClick={confirm}>
                 {step === "busy" ? <><IconLoader2 size={20} className="animate-spin" />Confirm in your wallet</> : publicKey ? `Buy ${word} for ${formatUsd(quoted.total)}` : "Connect wallet to buy"}

@@ -14,7 +14,7 @@ import { useToast } from "@/components/ui/toast";
 import { CLUSTER, PROGRAM_ID, explorer, send, type Run } from "@/lib/chain";
 import { describe } from "@/lib/markets";
 import type { Side } from "@/lib/pmAmm";
-import { useHoldings, useMarkets, useNow, usePythPrices } from "@/lib/useChain";
+import { useHoldings, useMarkets, useNow, usePredict, usePythPrices } from "@/lib/useChain";
 
 const TABS = [
   ["cover", "Markets", IconUmbrella],
@@ -35,6 +35,7 @@ export default function AppPage() {
   const { push } = useToast();
   const markets = useMarkets();
   const holdings = useHoldings(publicKey);
+  const predict = usePredict(publicKey);
   const prices = usePythPrices((markets.data ?? []).filter((m) => m.settlement === "pyth").map((m) => m.oracle));
   const views = React.useMemo(() => (markets.data ?? []).map((m) => describe(m, prices)), [markets.data, prices]);
   const selected = views.find((v) => v.m.address.toBase58() === selectedId) ?? views[0];
@@ -52,13 +53,13 @@ export default function AppPage() {
       return false;
     }
     try {
-      const sig = await send(connection, publicKey, sendTransaction, build());
+      const sig = await send(connection, publicKey, sendTransaction, await build());
       push({
         variant: "success",
         title: label,
         description: <a href={explorer(sig)} target="_blank" rel="noreferrer" className="font-semibold underline underline-offset-[0.2em]">View on Solana Explorer</a>,
       });
-      await Promise.all([markets.refresh(), holdings.refresh()]);
+      await Promise.all([markets.refresh(), holdings.refresh(), predict.refresh()]);
       return true;
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
@@ -113,6 +114,7 @@ export default function AppPage() {
                   onSelect={setSelectedId}
                   onSide={setSide}
                   run={run}
+                  predictMarket={predict.data?.markets[selected.m.address.toBase58()] ?? null}
                   onDone={() => setTab("mine")}
                 />
               </TabsContent>
@@ -122,6 +124,7 @@ export default function AppPage() {
                   views={views}
                   holdings={holdings.data}
                   connected={!!publicKey}
+                  predictHoldings={predict.data?.holdings ?? []}
                   run={run}
                   onBrowse={() => setTab("cover")}
                 />

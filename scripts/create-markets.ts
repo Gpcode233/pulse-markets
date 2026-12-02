@@ -22,7 +22,8 @@ import { Keypair, PublicKey } from "@solana/web3.js";
 import { USDC_MINT, createMarket, explorerAddress, fetchUsdc, send, type NewMarket } from "../src/lib/chain";
 import { FEED_BY_SYMBOL } from "../src/lib/markets";
 import { normCdf, normInv } from "../src/lib/pmAmm";
-import { HERMES, conn, flags, loadKeypair, saveKeypair, signer } from "./common";
+import { fetchPushPrices } from "../src/lib/pythPush";
+import { HERMES, conn, hermesHeaders, flags, loadKeypair, saveKeypair, signer } from "./common";
 
 const f = flags();
 const creator = loadKeypair();
@@ -48,9 +49,13 @@ async function solMarket(): Promise<NewMarket> {
   const feed = FEED_BY_SYMBOL.SOL;
   let spot = Number(f.spot);
   if (!spot) {
-    const r = await fetch(`${HERMES}/v2/updates/price/latest?ids[]=${feed}&parsed=true`);
-    const p = (await r.json()).parsed[0].price;
-    spot = Number(p.price) * 10 ** p.expo;
+    const u = (await fetchPushPrices(conn, [feed]))[feed];
+    if (u) spot = u.price;
+    else {
+      const r = await fetch(`${HERMES}/v2/updates/price/latest?ids[]=${feed}&parsed=true`, { headers: hermesHeaders });
+      const p = (await r.json()).parsed[0].price;
+      spot = Number(p.price) * 10 ** p.expo;
+    }
   }
   const strike = Math.round(spot * (1 - Number(f.drop ?? 10) / 100) * 100) / 100;
   const sigma = Number(f.vol ?? 0.6) * Math.sqrt(hours / (365 * 24));

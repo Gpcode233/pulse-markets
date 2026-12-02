@@ -15,8 +15,11 @@ import type { Pool, Side, Status } from "@/lib/pmAmm";
 export const IDL = rawIdl as unknown as Idl;
 export const PROGRAM_ID = new PublicKey(IDL.address);
 export const RPC_URL = process.env.NEXT_PUBLIC_RPC_URL || "https://api.devnet.solana.com";
-/** Circle's devnet USDC unless overridden. */
-export const USDC_MINT = new PublicKey(process.env.NEXT_PUBLIC_USDC_MINT || "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU");
+/**
+ * Collateral mint. Defaults to the PREDICT pm-AMM devnet mock USDC (6 decimals), which has a public faucet,
+ * so the same token works on Pulse's own program and on the PREDICT pm-AMM.
+ */
+export const USDC_MINT = new PublicKey(process.env.NEXT_PUBLIC_USDC_MINT || "3WQ8hCqTNwjrh8WzE2XyoZoUrd1miPcwWfMkmFPUMEWZ");
 /** Optional allow-list of market creators, comma separated. Empty shows every market on the USDC mint. */
 export const CREATORS = (process.env.NEXT_PUBLIC_MARKET_CREATORS || "")
   .split(",").map((s) => s.trim()).filter(Boolean).map((s) => new PublicKey(s));
@@ -258,7 +261,7 @@ export const exact = (dollars: number) => Math.floor(dollars * UNIT + 1e-6) / UN
 // ---------------------------------------------------------------- sending
 
 /** Sends a transaction from the app and reports the outcome. Resolves true on success. */
-export type Run = (label: string, build: () => TransactionInstruction[]) => Promise<boolean>;
+export type Run = (label: string, build: () => TransactionInstruction[] | Promise<TransactionInstruction[]>) => Promise<boolean>;
 
 export type Sender = (t: Transaction, c: Connection) => Promise<string>;
 

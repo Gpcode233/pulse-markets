@@ -12,13 +12,41 @@
 import { HermesClient } from "@pythnetwork/hermes-client";
 import { PythSolanaReceiver } from "@pythnetwork/pyth-solana-receiver";
 import { sendTransactions } from "@pythnetwork/solana-utils";
-import { explorer, fetchMarkets, send, tx, type Market } from "../src/lib/chain";
-import { HERMES, anchorWallet, conn, flags, loadKeypair, signer } from "./common";
+import { PublicKey } from "@solana/web3.js";
+import { AnchorProvider } from "@anchor-lang/core";
+import { PmAmmClient } from "@pm-amm/sdk";
+import { USDC_MINT, explorer, fetchMarkets, send, tx, type Market } from "../src/lib/chain";
+import { MIRRORS, PREDICT_PROGRAM_ID } from "../src/lib/predict";
+import { HERMES, PYTH_API_KEY, anchorWallet, conn, flags, loadKeypair, signer } from "./common";
 
 const keeper = loadKeypair();
 const wallet = anchorWallet(keeper);
-const hermes = new HermesClient(HERMES);
+const hermes = new HermesClient(HERMES, PYTH_API_KEY ? { accessToken: PYTH_API_KEY } : {});
+if (!PYTH_API_KEY) console.warn("PYTH_API_KEY not set: Hermes will refuse, so Pyth markets can't settle. Reporter markets still work.");
 const VOID_AFTER = 7 * 86_400_000;
+const predict = PmAmmClient.fromProvider(
+  new AnchorProvider(conn, wallet as never, { commitment: "confirmed" }), PREDICT_PROGRAM_ID, USDC_MINT,
+);
+
+/** Resolves each PREDICT mirror the same way its Pulse market settled. */
+async function resolveMirrors(byAddress: Map<string, Market>) {
+  for (const x of MIRRORS) {
+    try {
+      const pm = await predict.fetchMarket(new PublicKey(x.predict));
+      if (!pm || pm.resolved || Date.now() / 1000 < pm.endTs.toNumber()) continue;
+      if (!pm.authority.equals(keeper.publicKey)) continue;
+      const m = byAddress.get(x.pulse);
+      if (!m || (m.status !== "yes" && m.status !== "no")) {
+        if (m?.status === "void") console.warn(`! ${x.name}: Pulse market voided; PREDICT has no void. Resolve by hand.`);
+        continue;
+      }
+      const sig = await predict.send.resolveMarket(new PublicKey(x.predict), m.status);
+      console.log(`✓ resolved PREDICT mirror ${x.name} → ${m.status.toUpperCase()}  ${explorer(sig)}`);
+    } catch (e) {
+      console.error(`✗ mirror ${x.predict}: ${e instanceof Error ? e.message : e}`);
+    }
+  }
+}
 
 async function settlePyth(m: Market) {
   const expiry = Math.floor(m.pool.expiryTs / 1000);
@@ -37,7 +65,8 @@ async function settlePyth(m: Market) {
 
 async function tick() {
   const now = Date.now();
-  for (const m of await fetchMarkets(conn)) {
+  const all = await fetchMarkets(conn);
+  for (const m of all) {
     try {
       if (m.status === "active" && now >= m.pool.expiryTs + VOID_AFTER) {
         const sig = await send(conn, keeper.publicKey, signer(keeper), tx.voidStale(keeper.publicKey, m));
@@ -52,6 +81,7 @@ async function tick() {
       console.error(`✗ ${m.slug} ${m.address.toBase58()}: ${e instanceof Error ? e.message : e}`);
     }
   }
+  await resolveMirrors(new Map((await fetchMarkets(conn)).map((m) => [m.address.toBase58(), m])));
 }
 
 async function main() {

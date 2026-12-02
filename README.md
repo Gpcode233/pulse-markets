@@ -20,6 +20,27 @@ People who want cover buy **Yes**. People who think it won't happen buy **No**, 
 - **Exits.** Any position can be sold back before trading closes, which is 15 minutes before expiry. Merge 1 Yes + 1 No back into $1 at any time before settlement.
 - **Void.** A disputed reporter result or a market that nobody settles within 7 days becomes Void. Yes is then paid at the opening price and No at 1 − opening price, so nobody is locked in.
 
+## Live on devnet
+
+| What | Address |
+| --- | --- |
+| App | https://pulse-markets-blue.vercel.app |
+| Pulse program | `9hKk7uXz9aww2Nqvsfx4zKgaKvXwNBYi8Z3tDLKq98wW` |
+| Collateral (PREDICT devnet mock USDC, public faucet) | `3WQ8hCqTNwjrh8WzE2XyoZoUrd1miPcwWfMkmFPUMEWZ` |
+| PREDICT pm-AMM program | `GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y` |
+| Markets and their PREDICT mirrors | [`src/data/predict-markets.json`](src/data/predict-markets.json) |
+
+In the app, open the wallet menu and tap **Get 1,000 test USDC** (and **Get 1 devnet SOL** if needed), then trade.
+
+## Pulse × PREDICT pm-AMM
+
+Every Pulse market can also trade on the [PREDICT pm-AMM](https://predict-pm-amm.dev), a shared pm-AMM on Solana. Pulse opens a mirror market there with the same question, expiry and collateral, and the quote panel offers both venues:
+
+- **Pulse pool**: Pulse's own program, 1% fee, dynamic liquidity, settled by Pyth or by a reporter with a dispute window.
+- **PREDICT pm-AMM**: PREDICT's program, 2% fee, its own liquidity, through `@pm-amm/sdk`.
+
+On its own, PREDICT resolution is creator-only, with no oracle. Pulse's keeper is the authority for every mirror and resolves it from Pulse's own settlement (Pyth price at expiry, or the reporter's reading once the dispute window passes). That gives PREDICT markets an oracle and a dispute process without changing their program. The integration lives in `src/lib/predict/` and `scripts/predict-markets.ts`. Resolution is in `scripts/settle.ts`.
+
 ## Program (`programs/pulse_markets`)
 
 Anchor 1.x. Files: `lib.rs` (instructions), `state.rs` (accounts), `math.rs` (pm-AMM), `pyth.rs` (PriceUpdateV2 reader).
@@ -49,7 +70,7 @@ cd tests && npm install && npm test
 ```
 
 - `tests/engine.test.ts` covers the UI's float engine: pricing, decay, refusals, no round-trip profit, and 100 random runs that stay fully backed under every outcome.
-- `tests/program.test.ts` runs the real `.so` in LiteSVM. It checks UI/program quote parity, slippage, account constraints, every settlement path including forged Pyth updates, disputes, void, LPs, random solvency runs and compute limits.
+- `tests/program.test.ts` runs the real `.so` in LiteSVM (LiteSVM ships no Windows binary, so run it on Linux, macOS or WSL, with Node 20+). It checks UI/program quote parity, slippage, account constraints, every settlement path including forged Pyth updates, disputes, void, LPs, random solvency runs and compute limits.
 
 ## Deploy to devnet
 
@@ -65,11 +86,12 @@ Keep `target/deploy/pulse_markets-keypair.json` safe. It holds the program addre
 
 ## Open the markets
 
-The creator wallet (`~/.config/solana/id.json`, or `ANCHOR_WALLET`) needs devnet SOL and devnet USDC
-(`4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU`, from https://faucet.circle.com/).
+The creator wallet (`~/.config/solana/id.json`, or `ANCHOR_WALLET`) needs devnet SOL and collateral. On devnet that is PREDICT's mock USDC:
 
 ```bash
-pnpm tsx scripts/create-markets.ts --deposit 20 --hours 72
+curl -X POST https://pm-amm-devnet.vercel.app/api/faucet -H 'content-type: application/json' -d '{"wallet":"<your address>"}'
+pnpm tsx scripts/create-markets.ts --deposit 100 --hours 72
+pnpm tsx scripts/predict-markets.ts --deposit 100     # PREDICT mirrors for every live market
 ```
 
 This opens three markets from live data: SOL settles on the Pyth SOL/USD feed, with the threshold set below the live Pyth price. The outage and gas markets are settled by a reporter key. The script saves a new reporter key to `target/reporter-keypair.json` unless you pass `--reporter`. Flags are listed at the top of `scripts/create-markets.ts`.
@@ -82,7 +104,9 @@ pnpm tsx scripts/report.ts --market <address> --reading 75             # reporte
 pnpm tsx scripts/report.ts --market <address> --dispute                # creator rejects it inside the window
 ```
 
-The keeper posts the fully verified Pyth update that straddles expiry through the Pyth receiver, then calls `settle_with_pyth`.
+The keeper posts the fully verified Pyth update that straddles expiry through the Pyth receiver, then calls `settle_with_pyth`. It also resolves each PREDICT mirror from its Pulse market's result.
+
+Hermes has required an API key since Pyth's August 2026 upgrade. Set `PYTH_API_KEY` for the keeper to settle Pyth markets. The app and `create-markets.ts` read live prices from Pyth's on-chain push feed accounts (`src/lib/pythPush.ts`), which need no key. Settlement can't use push feeds: the program needs the exact update that straddles expiry, and a push update rarely lands at that moment.
 
 ## Frontend
 
@@ -91,11 +115,11 @@ pnpm install
 pnpm dev
 ```
 
-Every price, pool, position and balance in `/app` and on the landing page is read from chain (`src/lib/chain.ts`). Live SOL prices come from Pyth Hermes. Trades are real devnet transactions signed by the connected wallet. `src/lib/pmAmm.ts` mirrors the program's pricing for quotes, and the program tests check that both agree.
+Every price, pool, position and balance in `/app` and on the landing page is read from chain (`src/lib/chain.ts`). Live SOL prices come from Pyth's on-chain push feed accounts. Trades are real devnet transactions signed by the connected wallet. `src/lib/pmAmm.ts` mirrors the program's pricing for quotes, and the program tests check that both agree.
 
 | Env var | Default |
 | --- | --- |
 | `NEXT_PUBLIC_RPC_URL` | `https://api.devnet.solana.com` |
 | `NEXT_PUBLIC_CLUSTER` | `devnet` |
-| `NEXT_PUBLIC_USDC_MINT` | Circle devnet USDC |
+| `NEXT_PUBLIC_USDC_MINT` | PREDICT devnet mock USDC (`3WQ8h…MEWZ`) |
 | `NEXT_PUBLIC_MARKET_CREATORS` | empty, so every market on the USDC mint is shown. Set it to your creator address to hide others. |

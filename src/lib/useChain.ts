@@ -3,6 +3,8 @@ import * as React from "react";
 import { useConnection } from "@solana/wallet-adapter-react";
 import { LAMPORTS_PER_SOL, type PublicKey } from "@solana/web3.js";
 import { fetchHoldings, fetchMarkets, fetchUsdc, type Holding, type Market } from "@/lib/chain";
+import { fetchPushPrices } from "@/lib/pythPush";
+import { fetchPredictHoldings } from "@/lib/predict";
 
 interface Live<T> {
   data: T | null;
@@ -64,25 +66,19 @@ export function useBalances(owner: PublicKey | null): Live<{ sol: number; usdc: 
   );
 }
 
-const HERMES = "https://hermes.pyth.network";
-
-/** Latest Pyth prices by feed id (hex, no 0x). */
+/** Latest Pyth prices by feed id (hex, no 0x), read from Pyth's on-chain push feeds. */
 export function usePythPrices(feeds: string[]): Record<string, number> {
+  const { connection } = useConnection();
   const key = [...new Set(feeds)].sort().join(",");
   const live = usePoll(
     key
       ? async () => {
-          const q = key.split(",").map((f) => `ids[]=${f}`).join("&");
-          const r = await fetch(`${HERMES}/v2/updates/price/latest?${q}&parsed=true`);
-          if (!r.ok) throw new Error(`Pyth ${r.status}`);
-          const body = await r.json();
-          const out: Record<string, number> = {};
-          for (const p of body.parsed ?? []) out[p.id.replace(/^0x/, "")] = Number(p.price.price) * 10 ** p.price.expo;
-          return out;
+          const got = await fetchPushPrices(connection, key.split(","));
+          return Object.fromEntries(Object.entries(got).map(([id, u]) => [id, u.price]));
         }
       : null,
-    30_000,
-    [key],
+    15_000,
+    [connection, key],
   );
   return live.data ?? {};
 }
@@ -96,4 +92,14 @@ export function useNow(ms = 30_000): number | null {
     return () => clearInterval(id);
   }, [ms]);
   return now;
+}
+
+/** PREDICT pm-AMM mirror markets (by Pulse market address) and the owner's mirror positions. */
+export function usePredict(owner: PublicKey | null) {
+  const { connection } = useConnection();
+  return usePoll(
+    () => fetchPredictHoldings(connection, owner),
+    20_000,
+    [connection, owner?.toBase58()],
+  );
 }

@@ -1,0 +1,43 @@
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  # Fixed-point pm-AMM maths in the program.
+  rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test -p pulse_markets --lib
+
+  # UI engine + the program binary that is live on devnet, run in LiteSVM.
+  program:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install Solana CLI
+        run: |
+          sh -c "$(curl -sSfL https://release.anza.xyz/stable/install)"
+          echo "$HOME/.local/share/solana/install/active_release/bin" >> "$GITHUB_PATH"
+      - name: Fetch the deployed program and its IDL
+        run: |
+          PROGRAM_ID=$(node -p "require('./src/idl/pulse_markets.json').address")
+          mkdir -p target/deploy target/idl
+          solana program dump -u devnet "$PROGRAM_ID" target/deploy/pulse_markets.so
+          cp src/idl/pulse_markets.json target/idl/
+          ls -l target/deploy
+      - name: Install test deps
+        working-directory: tests
+        run: npm install --no-audit --no-fund
+      - name: Run tests
+        working-directory: tests
+        run: npm test

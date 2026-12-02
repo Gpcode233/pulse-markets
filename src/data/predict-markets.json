@@ -1,0 +1,20 @@
+[
+  {
+    "pulse": "9PAoCjM79n2faFGwMCSXcvXaExHXov1RTQipDDHwv9Pe",
+    "predict": "6vDxfxT9cPzf8pwtothmAKyFPkREVUNYWtkavSTFHCqp",
+    "slug": "price:sol",
+    "name": "Pulse: SOL <= $63.20 on Dec 3 UTC"
+  },
+  {
+    "pulse": "B2FV6rpcnc1rAFBkouq4eucBXT6f7Dh9zMmtcT91dpNT",
+    "predict": "35SPwqc2YqftEpxeHv8TrdntMsp7ppU9wS28t2DmQX1Z",
+    "slug": "gas:eth",
+    "name": "Pulse: ETH gas >= 5 gwei by Dec 3 UTC"
+  },
+  {
+    "pulse": "HXBLgBw1zj6b2ZtfaWuovAbu147S7DprsMZ7SL5dowix",
+    "predict": "57wHDhH51JRXuGN6WR1yUkdLm2ZNn4of8oFCURX7s2GD",
+    "slug": "outage:jito",
+    "name": "Pulse: JITO down 60+ min by Dec 3 UTC"
+  }
+]

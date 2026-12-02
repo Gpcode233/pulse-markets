@@ -49,3 +49,6 @@ export function flags(): Record<string, string> {
 }
 
 export const HERMES = "https://hermes.pyth.network";
+/** Hermes needs an API key since Aug 2026: https://docs.pyth.network/price-feeds/core/api-instances-and-providers/hermes */
+export const PYTH_API_KEY = process.env.PYTH_API_KEY || "";
+export const hermesHeaders: Record<string, string> = PYTH_API_KEY ? { Authorization: `Bearer ${PYTH_API_KEY}` } : {};
