@@ -10,7 +10,8 @@
     "@anchor-lang/core": "^1.1.2",
     "@solana/spl-token": "^0.4.9",
     "@solana/web3.js": "^1.98.0",
-    "litesvm": "0.3.3",
-    "tsx": "^4.19.0"
+    "litesvm": "1.6.2",
+    "tsx": "^4.19.0",
+    "@solana/kit": "^8.0.0"
   }
 }
