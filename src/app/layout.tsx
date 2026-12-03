@@ -1,12 +1,11 @@
 import type { Metadata } from "next";
-import { Familjen_Grotesk, Hanken_Grotesk } from "next/font/google";
+import { Figtree } from "next/font/google";
 import "./globals.css";
 import { WalletProvider } from "@/components/providers/WalletProvider";
 import { ToastRoot } from "@/components/ui/toast";
 import { TooltipProvider } from "@/components/ui/tooltip";
 
-const display = Familjen_Grotesk({ subsets: ["latin"], variable: "--font-familjen", display: "swap" });
-const body = Hanken_Grotesk({ subsets: ["latin"], variable: "--font-body", display: "swap" });
+const body = Figtree({ subsets: ["latin"], weight: ["400", "500", "600"], variable: "--font-body", display: "swap" });
 
 export const metadata: Metadata = {
   title: "Pulse: short-term cover for your crypto",
@@ -15,7 +14,7 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className={`${display.variable} ${body.variable}`}>
+    <html lang="en" className={body.variable}>
       <body>
         <WalletProvider>
           <TooltipProvider delayDuration={200}>

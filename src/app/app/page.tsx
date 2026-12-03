@@ -7,7 +7,7 @@ import { Earn } from "@/components/app/Earn";
 import { GetCover } from "@/components/app/GetCover";
 import { MyCover } from "@/components/app/MyCover";
 import { useWalletUi } from "@/components/providers/WalletProvider";
-import { Thermal } from "@/components/thermal/Thermal";
+import { Specimen } from "@/components/Specimen";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useToast } from "@/components/ui/toast";
@@ -57,7 +57,7 @@ export default function AppPage() {
       push({
         variant: "success",
         title: label,
-        description: <a href={explorer(sig)} target="_blank" rel="noreferrer" className="font-semibold underline underline-offset-[0.2em]">View on Solana Explorer</a>,
+        description: <a href={explorer(sig)} target="_blank" rel="noreferrer" className="font-medium underline underline-offset-[0.2em]">View on Solana Explorer</a>,
       });
       await Promise.all([markets.refresh(), holdings.refresh(), predict.refresh()]);
       return true;
@@ -78,9 +78,9 @@ export default function AppPage() {
         <Tabs value={tab} onValueChange={setTab}>
           <div className="mb-6 flex flex-wrap items-end justify-between gap-5 sm:mb-8">
             <h1 className="display-2">{TITLES[tab]}</h1>
-            <TabsList className="fixed inset-x-3 bottom-[max(12px,env(safe-area-inset-bottom))] z-30 grid grid-cols-3 rounded-full border border-silver-lining bg-white p-1.5 shadow-[var(--shadow-xl-2)] md:static md:inline-grid md:shadow-none">
+            <TabsList className="fixed inset-x-3 bottom-[max(12px,env(safe-area-inset-bottom))] z-30 grid grid-cols-3 rounded-full bg-white p-1.5 shadow-[var(--shadow-xl-2)] md:static md:inline-grid md:shadow-[var(--shadow-md)]">
               {TABS.map(([id, label, Icon]) => (
-                <TabsTrigger key={id} value={id} className="h-11 gap-2 rounded-full px-3 text-[14px] font-semibold data-[state=active]:bg-indigo-navy data-[state=active]:text-white sm:px-5 sm:text-[15px]">
+                <TabsTrigger key={id} value={id} className="h-11 gap-2 rounded-full px-3 text-[14px] font-medium data-[state=active]:bg-ink data-[state=active]:text-white sm:px-5 sm:text-[15px]">
                   <Icon size={18} stroke={2.2} />{label}
                 </TabsTrigger>
               ))}
@@ -91,15 +91,15 @@ export default function AppPage() {
             <div className="panel h-[480px] animate-pulse" aria-busy="true" aria-label="Loading markets" />
           ) : markets.error && !markets.data ? (
             <div className="panel p-8 text-center">
-              <h2 className="text-[26px] font-semibold">Couldn’t reach Solana {CLUSTER}</h2>
-              <p className="mx-auto mt-2 max-w-[44ch] text-muted-ink">{markets.error}</p>
+              <h2 className="text-[26px] font-medium">Couldn’t reach Solana {CLUSTER}</h2>
+              <p className="mx-auto mt-2 max-w-[44ch] text-lichen">{markets.error}</p>
               <Button className="mt-5" onClick={markets.refresh}><IconRefresh size={18} />Try again</Button>
             </div>
           ) : !selected ? (
             <div className="panel px-6 pb-12 pt-6 text-center">
-              <Thermal shape="lifebuoy" className="mx-auto aspect-square w-full max-w-[240px]" />
-              <h2 className="text-[28px] font-semibold">No markets open yet</h2>
-              <p className="mx-auto mt-2 max-w-[48ch] text-[17px] text-muted-ink">
+              <Specimen kind="lifebuoy" className="mx-auto mb-6 mt-6 aspect-square w-[150px] rounded-full" />
+              <h2 className="text-[28px] font-medium">No markets open yet</h2>
+              <p className="mx-auto mt-2 max-w-[48ch] text-[17px] text-lichen">
                 No markets exist yet for program <span className="tabular break-all">{PROGRAM_ID.toBase58()}</span> on {CLUSTER}. They show up here as soon as one is created.
               </p>
             </div>
@@ -143,7 +143,7 @@ export default function AppPage() {
             </>
           )}
         </Tabs>
-        <p className="mt-10 text-sm leading-relaxed text-muted-ink">
+        <p className="mt-10 text-sm leading-relaxed text-lichen">
           Live on Solana {CLUSTER}. These are prediction market event contracts, not insurance policies. You can lose what you pay.
         </p>
       </main>

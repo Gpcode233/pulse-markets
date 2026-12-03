@@ -7,10 +7,10 @@ const badgeVariants = cva(
   {
     variants: {
       variant: {
-        neutral: "bg-white border-silver-lining text-indigo-ink",
-        seafoam: "bg-seafoam-50 border-seafoam-500/40 text-seafoam-700",
-        orange: "bg-signal-orange-soft border-signal-orange/40 text-signal-orange",
-        navy: "bg-indigo-navy text-white border-indigo-navy",
+        neutral: "bg-white border-line text-ink",
+        seafoam: "bg-meadow border-deep-forest/40 text-deep-forest",
+        orange: "bg-buttercream border-ink/40 text-ink",
+        navy: "bg-ink text-white border-ink",
         danger: "bg-red-50 border-danger/40 text-danger",
       },
     },

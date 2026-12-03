@@ -3,7 +3,7 @@ import * as React from "react";
 import { useConnection, useWallet } from "@solana/wallet-adapter-react";
 import { PublicKey } from "@solana/web3.js";
 import { Button } from "@/components/ui/button";
-import { Thermal } from "@/components/thermal/Thermal";
+import { Specimen } from "@/components/Specimen";
 import { useWalletUi } from "@/components/providers/WalletProvider";
 import { SLIPPAGE } from "@/components/app/GetCover";
 import { exact, tx, type Holding, type Run } from "@/lib/chain";
@@ -67,18 +67,18 @@ export function MyCover({ now, views, holdings, connected, predictHoldings, run,
         const won = winner ? p[winner] : 0;
         return (
           <li key={p.mirror.predict} className="panel grid gap-3 p-3 sm:grid-cols-[150px_1fr] sm:gap-5">
-            <span className="block self-start overflow-hidden rounded-[17px] bg-[#e4e7f5]"><Thermal shape={v?.shape ?? "umbrella"} className="h-[130px] w-full" /></span>
+            <Specimen kind={v?.shape ?? "lifebuoy"} className="h-[110px] self-start rounded-[12px] sm:h-[130px]" />
             <div className="p-2">
-              <p className="text-sm font-semibold uppercase tracking-[0.08em] text-muted-ink">On PREDICT pm-AMM</p>
-              <h2 className="text-[24px] font-semibold leading-tight">{v?.question ?? p.mirror.name}</h2>
+              <p className="eyebrow text-lichen">On PREDICT pm-AMM</p>
+              <h2 className="text-[24px] font-medium leading-tight">{v?.question ?? p.mirror.name}</h2>
               <ul className="mt-4 grid gap-2">
                 {(["yes", "no"] as Side[]).filter((s) => p[s] > DUST).map((s) => {
                   const q = p.market.resolved ? null : quotePredictSell(p.market, s, p[s]);
                   const key = `${p.mirror.predict}:sell:${s}`;
                   return (
-                    <li key={s} className="flex flex-wrap items-center justify-between gap-3 rounded-[17px] bg-canvas p-4">
+                    <li key={s} className="flex flex-wrap items-center justify-between gap-3 rounded-[12px] bg-parchment p-4">
                       <p className="tabular text-[15px]">
-                        <b className={`mr-2 rounded-full px-3 py-1 ${s === "yes" ? "bg-signal-orange-soft text-[#9c2a0c]" : "bg-indigo-navy/8"}`}>{s === "yes" ? "Yes" : "No"}</b>
+                        <b className={`mr-2 rounded-full px-3 py-1 ${s === "yes" ? "bg-meadow text-deep-forest" : "bg-lavender text-iris"}`}>{s === "yes" ? "Yes" : "No"}</b>
                         {p.market.resolved ? "Held" : "Could pay"} {formatUsd(p[s])}
                       </p>
                       {q !== null && (
@@ -119,19 +119,19 @@ export function MyCover({ now, views, holdings, connected, predictHoldings, run,
         const canVoid = m.status === "active" && now >= pool.expiryTs + VOID_AFTER;
         return (
           <li key={id} className="panel grid gap-3 p-3 sm:grid-cols-[150px_1fr] sm:gap-5">
-            <span className="block self-start overflow-hidden rounded-[17px] bg-[#e4e7f5]"><Thermal shape={v.shape} className="h-[130px] w-full" /></span>
+            <Specimen kind={v.shape} className="h-[110px] self-start rounded-[12px] sm:h-[130px]" />
             <div className="p-2">
-              <h2 className="text-[24px] font-semibold leading-tight">{v.question}</h2>
-              <p className="mt-1 text-[15px] text-muted-ink">{statusLine(v, now)}</p>
+              <h2 className="text-[24px] font-medium leading-tight">{v.question}</h2>
+              <p className="mt-1 text-[15px] text-lichen">{statusLine(v, now)}</p>
 
               <ul className="mt-4 grid gap-2">
                 {sides.map((s) => {
                   const q = trading ? quoteSell(pool, s, h[s], now) : null;
                   const key = `${id}:sell:${s}`;
                   return (
-                    <li key={s} className="flex flex-wrap items-center justify-between gap-3 rounded-[17px] bg-canvas p-4">
+                    <li key={s} className="flex flex-wrap items-center justify-between gap-3 rounded-[12px] bg-parchment p-4">
                       <p className="tabular text-[15px]">
-                        <b className={`mr-2 rounded-full px-3 py-1 ${s === "yes" ? "bg-signal-orange-soft text-[#9c2a0c]" : "bg-indigo-navy/8"}`}>{s === "yes" ? "Yes" : "No"}</b>
+                        <b className={`mr-2 rounded-full px-3 py-1 ${s === "yes" ? "bg-meadow text-deep-forest" : "bg-lavender text-iris"}`}>{s === "yes" ? "Yes" : "No"}</b>
                         {settled ? "Held" : "Could pay"} {formatUsd(h[s])}
                       </p>
                       {trading && (
@@ -143,7 +143,7 @@ export function MyCover({ now, views, holdings, connected, predictHoldings, run,
                   );
                 })}
                 {!settled && pairs >= 0.01 && (
-                  <li className="flex flex-wrap items-center justify-between gap-3 rounded-[17px] bg-canvas p-4">
+                  <li className="flex flex-wrap items-center justify-between gap-3 rounded-[12px] bg-parchment p-4">
                     <p className="text-[15px]">You hold both sides. Swap matching pairs back to USDC at $1 each.</p>
                     <Button variant="secondary" disabled={busy !== null} onClick={() => act(`${id}:merge`, "Turned into USDC", () => tx.merge(publicKey!, m, pairs))}>
                       {busy === `${id}:merge` ? "Confirm in wallet…" : `Get ${formatUsd(pairs)}`}
@@ -151,7 +151,7 @@ export function MyCover({ now, views, holdings, connected, predictHoldings, run,
                   </li>
                 )}
                 {h.lp > DUST && (
-                  <li className="flex flex-wrap items-center justify-between gap-3 rounded-[17px] bg-canvas p-4">
+                  <li className="flex flex-wrap items-center justify-between gap-3 rounded-[12px] bg-parchment p-4">
                     <p className="tabular text-[15px]">
                       <b className="mr-2">Funding both sides</b>
                       {((h.lp / pool.lpShares) * 100).toFixed(2)}% of the pool
@@ -196,9 +196,9 @@ export function MyCover({ now, views, holdings, connected, predictHoldings, run,
 function Empty({ title, body, children }: { title: string; body: string; children: React.ReactNode }) {
   return (
     <div className="panel px-6 pb-14 pt-6 text-center">
-      <Thermal shape="umbrella" className="mx-auto aspect-square w-full max-w-[280px]" />
-      <h2 className="text-[30px] font-semibold">{title}</h2>
-      <p className="mx-auto mt-2 max-w-[40ch] text-[17px] text-muted-ink">{body}</p>
+      <Specimen kind="coin" className="mx-auto mb-6 mt-6 aspect-square w-[150px] rounded-full" />
+      <h2 className="text-[30px] font-medium">{title}</h2>
+      <p className="mx-auto mt-2 max-w-[40ch] text-[17px] text-lichen">{body}</p>
       {children}
     </div>
   );

@@ -1,61 +1,116 @@
 @import "tailwindcss";
 
-/* 60% cool paper, 30% night ink, 10% ember. Thermal colour always means heat. */
+/*
+ * Field journal on warm parchment. One dark forest ink carries text, borders and the main action;
+ * pastel tints are specimen trays, one per market kind. Chart colours stay inside data.
+ */
 @theme {
-  --color-canvas: #f2f4fa;
-  --color-surface: #ffffff;
-  --color-indigo-navy: #14173d;
-  --color-indigo-ink: #10132f;
-  --color-signal-orange: #d63a12;
-  --color-signal-orange-soft: #ffe8dd;
-  --color-seafoam-700: #10704f;
-  --color-seafoam-500: #23a878;
-  --color-seafoam-50: #e2f5ec;
-  --color-silver-lining: rgb(16 19 47 / 0.1);
-  --color-muted-ink: #5a5f7d;
-  --color-danger: #b3261e;
+  --color-parchment: #f7f6f2;
+  --color-ink: #001f1f;
+  --color-slate: #455252;
+  --color-lichen: #5c7070;
+  --color-mist: #889494;
+  --color-line: rgb(0 31 31 / 0.1);
+
+  --color-meadow: #cdface;
+  --color-meadow-deep: #a9eba9;
+  --color-mint: #e4f7f9;
+  --color-lime: #f8fbe7;
+  --color-lavender: #e1e1fa;
+  --color-blush: #fcf2fe;
+  --color-buttercream: #fff3c2;
+  --color-sage: #eff5ce;
+  --color-petal: #fde5ff;
+
+  --color-deep-forest: #2a4e1c;
+  --color-deep-teal: #003d3d;
+  --color-olive: #515c0b;
+  --color-plum: #7a2251;
+  --color-saffron: #a36a14;
+  --color-iris: #652ea3;
+  --color-warn-ink: #6e4a0c;
+  --color-danger: #9b1c2c;
 
   --font-sans: var(--font-body), ui-sans-serif, system-ui, sans-serif;
-  --font-display: var(--font-familjen), ui-sans-serif, system-ui, sans-serif;
+  --font-display: var(--font-body), ui-sans-serif, system-ui, sans-serif;
 
-  --shadow-hairline: 0 1px 2px rgb(20 23 61 / 0.05);
-  --shadow-xl-2: 0 24px 60px -24px rgb(20 23 61 / 0.35);
+  --shadow-hairline: 0 0 0 1px rgb(0 31 31 / 0.06);
+  --shadow-md:
+    rgb(0 31 31 / 0.04) 0 12px 12px -6px, rgb(0 31 31 / 0.04) 0 6px 6px -3px, rgb(0 31 31 / 0.04) 0 3px 3px -1.5px,
+    rgb(0 31 31 / 0.08) 0 1px 1px -0.5px, rgb(0 31 31 / 0.06) 0 0 0 1px;
+  --shadow-xl-2:
+    rgb(0 31 31 / 0.06) 0 32px 40px -20px, rgb(0 31 31 / 0.05) 0 12px 12px -6px, rgb(0 31 31 / 0.04) 0 3px 3px -1.5px,
+    rgb(0 31 31 / 0.08) 0 0 0 1px;
 }
 
 :root { color-scheme: light; interpolate-size: allow-keywords; }
 html { scroll-behavior: smooth; scroll-padding-top: 90px; }
 body {
-  background: var(--color-canvas);
-  color: var(--color-indigo-ink);
+  background: var(--color-parchment);
+  color: var(--color-ink);
   font-family: var(--font-sans);
+  font-size: 16px;
+  line-height: 1.3;
   -webkit-font-smoothing: antialiased;
   overflow-x: clip;
 }
-h1, h2, h3 { font-family: var(--font-display); text-wrap: balance; letter-spacing: -0.025em; }
+h1, h2, h3 { font-weight: 500; text-wrap: balance; letter-spacing: -0.024em; }
 p { text-wrap: pretty; }
+b, strong { font-weight: 600; }
 .tabular { font-variant-numeric: tabular-nums; }
-.display-1 { font-size: clamp(2.75rem, 1.4rem + 5vw, 5.25rem); line-height: 0.98; font-weight: 600; letter-spacing: -0.04em; }
-.display-2 { font-size: clamp(2rem, 1.3rem + 2.8vw, 3.5rem); line-height: 1.04; font-weight: 600; letter-spacing: -0.035em; }
+.display-1 { font-size: clamp(2.75rem, 1.5rem + 4.6vw, 4.5rem); line-height: 0.95; font-weight: 500; letter-spacing: -0.024em; }
+.display-2 { font-size: clamp(2.125rem, 1.5rem + 2.2vw, 2.95rem); line-height: 1; font-weight: 500; letter-spacing: -0.024em; }
+.eyebrow { font-size: 11px; line-height: 1.3; font-weight: 500; letter-spacing: 0.08em; text-transform: uppercase; }
 
 button:not(:disabled), [role="tab"], summary, a { cursor: pointer; }
-.press { transition: scale 150ms ease-out, background-color 150ms ease-out, border-color 150ms ease-out; }
+.press { transition: scale 150ms ease-out, background-color 150ms ease-out, border-color 150ms ease-out, box-shadow 150ms ease-out; }
 .press:active { scale: 0.97; }
-:focus-visible { outline: 2px solid var(--color-signal-orange); outline-offset: 3px; }
+:focus-visible { outline: 2px solid var(--color-ink); outline-offset: 3px; }
 
-@layer components { .panel { background: #fff; border: 1px solid var(--color-silver-lining); border-radius: 28px; } }
-
-.thermal-field {
-  overflow: hidden;
-  background: linear-gradient(100deg in oklch, #0a0d31 25%, #351cb0 55%, #d4267f 75%, #ff5a1f 90%, #ffc23d);
+@layer components {
+  .panel { background: #fff; border-radius: 20px; box-shadow: var(--shadow-md); }
+  /* Section opener: Meadow pill with an arrow in an ink circle. */
+  .pill {
+    display: inline-flex; align-items: center; gap: 10px; border-radius: 22px;
+    background: var(--color-meadow); padding: 8px 8px 8px 16px; font-size: 14px; font-weight: 500; color: var(--color-deep-forest);
+  }
+  .pill-arrow { display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 99px; background: rgb(0 31 31 / 0.08); }
+  .btn-ink {
+    display: inline-flex; align-items: center; justify-content: center; gap: 8px; border-radius: 12px;
+    background: var(--color-ink); color: #fff; font-weight: 500; padding: 14px 22px; font-size: 16px;
+  }
+  .btn-ink:hover { background: var(--color-deep-teal); }
+  .btn-soft {
+    display: inline-flex; align-items: center; justify-content: center; gap: 8px; border-radius: 12px;
+    background: var(--color-meadow); color: var(--color-deep-forest); font-weight: 500; padding: 14px 22px; font-size: 16px;
+  }
+  .btn-soft:hover { background: var(--color-meadow-deep); }
+  .arrow-dot { display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 99px; background: rgb(0 31 31 / 0.06); transition: translate 200ms ease-out, background-color 200ms ease-out; }
+  .group:hover .arrow-dot { translate: 3px 0; background: rgb(0 31 31 / 0.1); }
 }
-@media (max-width: 1023px) {
-  .thermal-field { background: linear-gradient(175deg in oklch, #0a0d31 45%, #351cb0 65%, #d4267f 82%, #ff5a1f); }
-}
-.thermal-field canvas, .thermal-object canvas { opacity: 0; transition: opacity 500ms ease-out; }
-.thermal-field canvas[data-ready], .thermal-object canvas[data-ready] { opacity: 1; }
 
-/* Heat gauge: position of the pin is the chance of the event. */
-.heat-bar { background: linear-gradient(90deg in oklch, #351cb0, #d4267f 40%, #ff5a1f 70%, #ffc23d); }
+/* The only atmospheric gradient: behind the hero device frame and the closing call to action. */
+.halo {
+  background:
+    radial-gradient(60% 70% at 0% 0% in oklch, #d4f76a 0%, transparent 70%),
+    radial-gradient(50% 60% at 70% 10% in oklch, #f7dcfb 0%, transparent 70%),
+    radial-gradient(70% 80% at 100% 100% in oklch, #4fe0f5 0%, transparent 70%),
+    radial-gradient(60% 70% at 20% 100% in oklch, #a9eba9 0%, transparent 75%),
+    #e9f8f1;
+}
+.iris-band {
+  background:
+    radial-gradient(50% 80% at 85% 10% in oklch, #c3b4ff 0%, transparent 70%),
+    radial-gradient(45% 70% at 15% 90% in oklch, #5b6cff 0%, transparent 70%),
+    linear-gradient(110deg in oklch, #6d63ff, #8b6bff 50%, #6f8cff);
+}
+.grain::after {
+  content: ""; position: absolute; inset: 0; pointer-events: none; opacity: 0.18; mix-blend-mode: soft-light; border-radius: inherit;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+/* Chance gauge: cool when unlikely, warm when likely. Pin position is the chance. */
+.heat-bar { background: linear-gradient(90deg in oklch, #bff1f5, #cdface 35%, #fff3c2 65%, #fde5ff); box-shadow: inset 0 0 0 1px rgb(0 31 31 / 0.08); }
 
 details::details-content { height: 0; overflow: clip; transition: height 220ms ease-out, content-visibility 220ms allow-discrete; }
 details[open]::details-content { height: auto; }
@@ -63,8 +118,6 @@ summary::-webkit-details-marker { display: none; }
 
 @keyframes enter { from { opacity: 0; scale: 0.97; } to { opacity: 1; scale: 1; } }
 .fadein { animation: enter 200ms ease-out both; }
-/* Dialogs are centred with `translate`, so `scale` is safe to animate. */
-
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 1ms !important; transition-duration: 1ms !important; scroll-behavior: auto !important; }

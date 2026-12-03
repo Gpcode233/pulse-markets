@@ -4,7 +4,8 @@
  */
 import type { Market } from "@/lib/chain";
 import { price, type Pool, type Side } from "@/lib/pmAmm";
-import type { ThermalShape } from "@/lib/thermalGl";
+/** Market family; picks the pastel tray and icon. */
+export type Kind = "coin" | "servers" | "flame" | "lifebuoy";
 
 /** Pyth feed ids (hex) for the assets Pulse knows by name. */
 export const FEEDS: Record<string, string> = {
@@ -26,7 +27,7 @@ export interface View {
   rule: Record<Side, string>;
   /** What the measured value is right now, if Pulse can see it. */
   now: string;
-  shape: ThermalShape;
+  shape: Kind;
 }
 
 const usd = (n: number) => n.toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: n < 10 ? 4 : 2 });

@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Slider } from "@/components/ui/slider";
 import { HeatGauge } from "@/components/HeatGauge";
-import { Thermal } from "@/components/thermal/Thermal";
+import { Specimen } from "@/components/Specimen";
 import { tx, type Run } from "@/lib/chain";
 import { cents, endsOn, SIDE_LABEL, statusLine, type View } from "@/lib/markets";
 import { canTrade, price, quoteBuy, type Pool, type Side } from "@/lib/pmAmm";
@@ -109,36 +109,34 @@ export function GetCover({ now, views, selected, side, onSelect, onSide, run, pr
                 // On phones the quote sits below the list, so bring it to the person.
                 if (window.matchMedia("(max-width: 1023px)").matches) quoteRef.current?.scrollIntoView({ block: "start" });
               }}
-              className={cn("panel press grid w-full grid-cols-[84px_minmax(0,1fr)] gap-x-4 gap-y-3 p-3 text-left sm:grid-cols-[170px_minmax(0,1fr)] sm:gap-x-6", on ? "border-signal-orange ring-1 ring-signal-orange" : "hover:border-indigo-navy/40")}
+              className={cn("panel press grid w-full grid-cols-[84px_minmax(0,1fr)] gap-x-4 gap-y-3 p-3 text-left sm:grid-cols-[170px_minmax(0,1fr)] sm:gap-x-6", on ? "ring-2 ring-ink" : "hover:shadow-[var(--shadow-xl-2)]")}
             >
-              <span className="block h-[84px] self-start overflow-hidden rounded-[17px] bg-[#e4e7f5] sm:row-span-2 sm:h-full">
-                <Thermal shape={v.shape} className="h-full w-full" />
-              </span>
+              <Specimen kind={v.shape} className="h-[84px] self-start rounded-[12px] sm:row-span-2 sm:h-full sm:min-h-[150px]" />
               <span className="block min-w-0 pr-1 pt-1 sm:pr-2 sm:pt-2">
                 <span className="flex items-start justify-between gap-3">
-                  <span className="font-[family-name:var(--font-display)] text-[20px] font-semibold leading-tight tracking-[-0.03em] sm:text-[22px]">{v.question}</span>
-                  <span aria-hidden className={cn("grid h-6 w-6 shrink-0 place-items-center rounded-full border", on ? "border-signal-orange bg-signal-orange text-white" : "border-indigo-navy/30")}>
+                  <span className="font-[family-name:var(--font-display)] text-[20px] font-medium leading-tight tracking-[-0.03em] sm:text-[22px]">{v.question}</span>
+                  <span aria-hidden className={cn("grid h-6 w-6 shrink-0 place-items-center rounded-full border", on ? "border-ink bg-ink text-white" : "border-ink/30")}>
                     {on && <IconCheck size={15} stroke={3} />}
                   </span>
                 </span>
-                <span className="mt-2 flex flex-wrap gap-2 text-sm font-semibold">
-                  <span className="tabular rounded-full bg-signal-orange-soft px-3 py-1 text-[#9c2a0c]">Yes {cents(p, "yes")}</span>
-                  <span className="tabular rounded-full bg-indigo-navy/8 px-3 py-1">No {cents(p, "no")}</span>
-                  <span className="tabular rounded-full px-1 py-1 font-medium text-muted-ink">{formatUsd(p.collateral, 0)} backing</span>
+                <span className="mt-2 flex flex-wrap gap-2 text-sm font-medium">
+                  <span className="tabular rounded-full bg-meadow px-3 py-1 text-deep-forest">Yes {cents(p, "yes")}</span>
+                  <span className="tabular rounded-full bg-lavender px-3 py-1 text-iris">No {cents(p, "no")}</span>
+                  <span className="tabular rounded-full px-1 py-1 font-medium text-lichen">{formatUsd(p.collateral, 0)} backing</span>
                 </span>
               </span>
               <span className="col-span-2 block px-1 pb-1 sm:col-span-1 sm:col-start-2 sm:px-0 sm:pb-2 sm:pr-2">
                 <HeatGauge probability={price(p, "yes")} />
-                <span className="mt-3 block text-sm text-muted-ink">{v.now}. {statusLine(v, now)}</span>
+                <span className="mt-3 block text-sm text-lichen">{v.now}. {statusLine(v, now)}</span>
               </span>
             </button>
           );
         })}
       </div>
 
-      <section ref={quoteRef} aria-label="Your quote" className="panel p-2 shadow-[var(--shadow-xl-2)] sm:p-3 lg:sticky lg:top-[96px]">
+      <section ref={quoteRef} aria-label="Your quote" className="panel p-2 !shadow-[var(--shadow-xl-2)] sm:p-3 lg:sticky lg:top-[96px]">
         <div className="p-4 sm:p-5">
-          <h2 className="text-[26px] font-semibold leading-tight">{selected.question}</h2>
+          <h2 className="text-[26px] font-medium leading-tight">{selected.question}</h2>
           <div role="group" aria-label="Pick a side" className="mt-4 grid grid-cols-2 gap-2">
             {SIDES.map((s) => (
               <button
@@ -146,56 +144,56 @@ export function GetCover({ now, views, selected, side, onSelect, onSide, run, pr
                 aria-pressed={s === side}
                 onClick={() => onSide(s)}
                 className={cn(
-                  "press rounded-[17px] border px-3 py-3 text-left",
-                  s !== side && "border-silver-lining hover:border-indigo-navy/40",
-                  s === side && (s === "yes" ? "border-signal-orange bg-signal-orange text-white" : "border-indigo-navy bg-indigo-navy text-white"),
+                  "press rounded-[12px] border px-3 py-3 text-left",
+                  s !== side && "border-line hover:border-ink/40",
+                  s === side && (s === "yes" ? "border-deep-forest bg-meadow text-deep-forest ring-1 ring-deep-forest" : "border-iris bg-lavender text-iris ring-1 ring-iris"),
                 )}
               >
-                <span className="block text-[15px] font-semibold">{SIDE_LABEL[s]}</span>
+                <span className="block text-[15px] font-medium">{SIDE_LABEL[s]}</span>
                 <span className="tabular block text-sm">{sidePrice(s)} per $1</span>
               </button>
             ))}
           </div>
           {mirror && predictMarket && (
-            <div role="group" aria-label="Where to trade" className="mt-3 grid grid-cols-2 gap-1 rounded-full border border-silver-lining p-1 text-[14px] font-semibold">
+            <div role="group" aria-label="Where to trade" className="mt-3 grid grid-cols-2 gap-1 rounded-full border border-line p-1 text-[14px] font-medium">
               {(["pulse", "predict"] as const).map((v) => (
-                <button key={v} aria-pressed={venue === v} onClick={() => setVenue(v)} className={cn("press rounded-full px-3 py-2", venue === v ? "bg-indigo-navy text-white" : "text-muted-ink hover:text-indigo-ink")}>
+                <button key={v} aria-pressed={venue === v} onClick={() => setVenue(v)} className={cn("press rounded-full px-3 py-2", venue === v ? "bg-ink text-white" : "text-lichen hover:text-ink")}>
                   {v === "pulse" ? `Pulse pool · ${pool.feeBps / 100}% fee` : "PREDICT pm-AMM · 2% fee"}
                 </button>
               ))}
             </div>
           )}
-          <p className="mt-3 text-[15px] leading-relaxed text-muted-ink">{selected.rule[side]}</p>
-          <p id="payout-label" className="mt-5 font-semibold">How much would you want to receive?</p>
-          <p className="tabular mt-2 font-[family-name:var(--font-display)] text-[46px] font-semibold leading-none tracking-[-0.045em] sm:text-[56px]">{formatUsd(amount, 0)}</p>
+          <p className="mt-3 text-[15px] leading-relaxed text-lichen">{selected.rule[side]}</p>
+          <p id="payout-label" className="mt-5 font-medium">How much would you want to receive?</p>
+          <p className="tabular mt-2 font-[family-name:var(--font-display)] text-[46px] font-medium leading-none tracking-[-0.045em] sm:text-[56px]">{formatUsd(amount, 0)}</p>
           {cap >= 1 ? (
             <>
               <Slider aria-labelledby="payout-label" className="mt-6" min={1} max={cap} step={1} value={[amount]} onValueChange={([v]) => setPayout(v)} />
               <div className="mt-4 grid grid-cols-4 gap-2">
                 {steps.map((a) => (
-                  <button key={a} aria-pressed={a === amount} onClick={() => setPayout(a)} className={cn("press tabular rounded-full border py-2.5 text-[15px] font-semibold", a === amount ? "border-indigo-navy bg-indigo-navy text-white" : "border-silver-lining hover:border-indigo-navy/40")}>
+                  <button key={a} aria-pressed={a === amount} onClick={() => setPayout(a)} className={cn("press tabular rounded-full border py-2.5 text-[15px] font-medium", a === amount ? "border-ink bg-ink text-white" : "border-line hover:border-ink/40")}>
                     {formatUsd(a, 0)}
                   </button>
                 ))}
               </div>
             </>
           ) : (
-            <p className="mt-4 text-[15px] text-muted-ink">This side can’t take new trades right now.</p>
+            <p className="mt-4 text-[15px] text-lichen">This side can’t take new trades right now.</p>
           )}
         </div>
-        <dl className="rounded-[17px] bg-canvas p-5 text-[16px]">
-          <div className="flex items-baseline justify-between"><dt>You pay today</dt><dd className="tabular text-[26px] font-semibold">{quote ? formatUsd(quote.total) : "Not available"}</dd></div>
-          <div className="mt-3 flex justify-between"><dt className="text-muted-ink">If you’re right, you get</dt><dd className="tabular font-semibold text-seafoam-700">{formatUsd(amount, 0)}</dd></div>
-          <div className="mt-3 flex justify-between"><dt className="text-muted-ink">If you’re wrong, you lose</dt><dd className="tabular font-semibold">{quote ? formatUsd(quote.total) : "–"}</dd></div>
-          <div className="mt-3 flex justify-between gap-4"><dt className="text-muted-ink">Ends</dt><dd className="text-right font-semibold">{endsOn(pool.expiryTs)}</dd></div>
+        <dl className="rounded-[12px] bg-parchment p-5 text-[16px]">
+          <div className="flex items-baseline justify-between"><dt>You pay today</dt><dd className="tabular text-[26px] font-medium">{quote ? formatUsd(quote.total) : "Not available"}</dd></div>
+          <div className="mt-3 flex justify-between"><dt className="text-lichen">If you’re right, you get</dt><dd className="tabular font-medium text-deep-forest">{formatUsd(amount, 0)}</dd></div>
+          <div className="mt-3 flex justify-between"><dt className="text-lichen">If you’re wrong, you lose</dt><dd className="tabular font-medium">{quote ? formatUsd(quote.total) : "–"}</dd></div>
+          <div className="mt-3 flex justify-between gap-4"><dt className="text-lichen">Ends</dt><dd className="text-right font-medium">{endsOn(pool.expiryTs)}</dd></div>
         </dl>
         <div className="px-2 pb-2 pt-4">
           <Button variant={variant} size="lg" className="h-14 w-full text-[17px]" disabled={!quote} onClick={() => { if (quote) { setQuoted({ total: quote.total, shares: pq ? pq.shares : amount }); setPredictQuoted(pq); setStep("review"); } }}>
             {!open ? "Trading has closed" : quote ? `Review ${word}` : "Not available"}
           </Button>
           <details className="mt-3 px-2 text-[15px]">
-            <summary className="list-none py-2 font-semibold underline underline-offset-[0.25em]">How is my price set?</summary>
-            <p className="pb-2 leading-relaxed text-muted-ink">
+            <summary className="list-none py-2 font-medium underline underline-offset-[0.25em]">How is my price set?</summary>
+            <p className="pb-2 leading-relaxed text-lichen">
               {venue === "predict"
                 ? "This trade goes to the same market on the PREDICT pm-AMM, a shared Solana pool with its own liquidity. Pulse resolves it from the same Pyth price or reporter result as the Pulse market. The price includes PREDICT's 2% fee."
                 : `People on both sides set it. Buying Yes makes Yes dearer and No cheaper, and the other way round. Larger amounts move the price more. The price includes a ${pool.feeBps / 100}% fee for the people funding the market.`}
@@ -208,7 +206,7 @@ export function GetCover({ now, views, selected, side, onSelect, onSide, run, pr
         <DialogContent className="max-h-[92dvh] overflow-y-auto">
           {step === "done" ? (
             <div className="text-center">
-              <Thermal shape={side === "yes" ? "umbrella" : selected.shape} className="mx-auto aspect-square w-[220px]" />
+              <Specimen kind={selected.shape} className="mx-auto mb-6 aspect-square w-[150px] rounded-full" />
               <DialogTitle className="text-[32px]">{side === "yes" ? "You’re covered" : "You’re on No"}</DialogTitle>
               <DialogDescription className="mt-2 text-[16px]">You get {formatUsd(quoted.shares, 0)} if you’re right. Ends {endsOn(pool.expiryTs)}.</DialogDescription>
               <Button size="lg" className="mt-6 w-full" onClick={() => { setStep("closed"); onDone(); }}>See my positions</Button>
@@ -218,10 +216,10 @@ export function GetCover({ now, views, selected, side, onSelect, onSide, run, pr
               <DialogTitle className="pr-8">{word}: {selected.question}</DialogTitle>
               <DialogDescription className="mt-2 text-[16px] leading-relaxed">{selected.rule[side]}</DialogDescription>
               <dl className="mt-5 grid grid-cols-2 gap-2">
-                <div className="rounded-[18px] bg-canvas p-4"><dt className="text-sm text-muted-ink">You pay</dt><dd className="tabular text-2xl font-semibold">{formatUsd(quoted.total)}</dd></div>
-                <div className="rounded-[18px] bg-seafoam-50 p-4 text-seafoam-700"><dt className="text-sm">You could get</dt><dd className="tabular text-2xl font-semibold">{formatUsd(quoted.shares, 0)}</dd></div>
+                <div className="rounded-[12px] bg-parchment p-4"><dt className="text-sm text-lichen">You pay</dt><dd className="tabular text-2xl font-medium">{formatUsd(quoted.total)}</dd></div>
+                <div className="rounded-[12px] bg-meadow p-4 text-deep-forest"><dt className="text-sm">You could get</dt><dd className="tabular text-2xl font-medium">{formatUsd(quoted.shares, 0)}</dd></div>
               </dl>
-              <p className="mt-4 text-[15px] leading-relaxed text-muted-ink">
+              <p className="mt-4 text-[15px] leading-relaxed text-lichen">
                 {venue === "predict"
                   ? <>Trades on the PREDICT pm-AMM. If the price moves before your wallet confirms, you get at least {formatUsd((predictQuoted?.minOutRaw ?? 0) / 1e6, 0)} of payout, or nothing happens.</>
                   : <>If the price moves before your wallet confirms, you pay at most {formatUsd(quoted.total * (1 + SLIPPAGE) + 0.01)}, or nothing happens.</>} If you’re wrong, you lose what you paid. You can sell before trading closes. This is a prediction market event contract, not an insurance policy.

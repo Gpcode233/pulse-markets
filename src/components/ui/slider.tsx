@@ -12,12 +12,12 @@ export const Slider = React.forwardRef<
     className={cn("relative flex w-full touch-none select-none items-center h-6", className)}
     {...props}
   >
-    <SliderPrimitive.Track className="relative h-[6px] w-full grow overflow-hidden rounded-full bg-indigo-navy/10">
-      <SliderPrimitive.Range className="absolute h-full bg-signal-orange" />
+    <SliderPrimitive.Track className="relative h-[6px] w-full grow overflow-hidden rounded-full bg-ink/10">
+      <SliderPrimitive.Range className="absolute h-full bg-ink" />
     </SliderPrimitive.Track>
     <SliderPrimitive.Thumb
       aria-labelledby={labelledBy}
-      className="block h-6 w-6 rounded-full border-2 border-signal-orange bg-white shadow-[0_2px_6px_rgba(16,24,40,0.15)] transition-transform hover:scale-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-navy/30"
+      className="block h-6 w-6 rounded-full border-2 border-ink bg-white shadow-[0_2px_6px_rgba(16,24,40,0.15)] transition-transform hover:scale-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/30"
     />
   </SliderPrimitive.Root>
 ));

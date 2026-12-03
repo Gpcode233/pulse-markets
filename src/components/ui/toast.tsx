@@ -55,16 +55,16 @@ export function ToastRoot({ children }: { children: React.ReactNode }) {
             key={t.id}
             onOpenChange={(o) => !o && dismiss(t.id)}
             className={cn(
-              "fadein grid grid-cols-[auto_1fr_auto] items-start gap-3 bg-white rounded-[18px] border border-silver-lining p-4 pr-10",
+              "fadein grid grid-cols-[auto_1fr_auto] items-start gap-3 bg-white rounded-[12px] border border-line p-4 pr-10",
             )}
             style={{ boxShadow: "var(--shadow-xl-2)" }}
           >
             <span
               className={cn(
                 "mt-0.5 h-6 w-6 inline-flex items-center justify-center rounded-full",
-                t.variant === "success" && "bg-seafoam-50 text-seafoam-700",
-                t.variant === "warn" && "bg-signal-orange-soft text-signal-orange",
-                (!t.variant || t.variant === "default") && "bg-indigo-navy/5 text-indigo-navy",
+                t.variant === "success" && "bg-meadow text-deep-forest",
+                t.variant === "warn" && "bg-buttercream text-ink",
+                (!t.variant || t.variant === "default") && "bg-ink/5 text-ink",
               )}
             >
               {t.variant === "success" ? (
@@ -76,16 +76,16 @@ export function ToastRoot({ children }: { children: React.ReactNode }) {
               )}
             </span>
             <div className="flex flex-col gap-1">
-              <ToastPrimitive.Title className="text-sm font-medium text-indigo-ink">
+              <ToastPrimitive.Title className="text-sm font-medium text-ink">
                 {t.title}
               </ToastPrimitive.Title>
               {t.description && (
-                <ToastPrimitive.Description className="text-xs text-muted-ink leading-relaxed">
+                <ToastPrimitive.Description className="text-xs text-lichen leading-relaxed">
                   {t.description}
                 </ToastPrimitive.Description>
               )}
             </div>
-            <ToastPrimitive.Close className="absolute right-3 top-3 rounded-md p-1 text-muted-ink hover:bg-canvas">
+            <ToastPrimitive.Close className="absolute right-3 top-3 rounded-md p-1 text-lichen hover:bg-parchment">
               <IconX size={14} />
             </ToastPrimitive.Close>
           </ToastPrimitive.Root>
