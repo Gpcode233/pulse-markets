@@ -7,6 +7,10 @@ on:
   schedule:
     - cron: "*/15 * * * *"
   workflow_dispatch:
+    inputs:
+      refresh_hours:
+        description: "Open new markets for any kind closing within this many hours (200 forces a fresh set)"
+        default: "6"
 
 concurrency:
   group: keeper
@@ -34,7 +38,7 @@ jobs:
       - name: Keeper pass
         env:
           PYTH_API_KEY: ${{ secrets.PYTH_API_KEY }}
-        run: pnpm tsx scripts/keeper.ts --reporter GtY42LNzuGzvRV1B67eX6oUVAmxdDLnXYCgG3pY1n2Te
+        run: pnpm tsx scripts/keeper.ts --hours 168 --refresh-hours ${{ inputs.refresh_hours || '6' }} --reporter GtY42LNzuGzvRV1B67eX6oUVAmxdDLnXYCgG3pY1n2Te
       - name: Remove key
         if: always()
         run: rm -f "$RUNNER_TEMP/keeper.json"
